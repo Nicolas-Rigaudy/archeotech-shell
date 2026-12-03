@@ -5,7 +5,7 @@ import Quickshell.Io
 import "../../Commons" as Commons
 
 // Presentation mode (item_187). The dotfiles script presentation-mode.sh does
-// the work (mango opacity 1.0 for windows opened from now on, kitty opaque) and
+// the work (mango opacity 1.0 on every window via a config include, kitty opaque) and
 // is the one writer of its state file, $XDG_RUNTIME_DIR/presentation-mode.state
 // ("on" / "off"). This singleton only reads that file, so the Super+Shift+O
 // keybind and the shell toggles always agree: `active` is never flipped here

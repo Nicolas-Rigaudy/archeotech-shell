@@ -68,7 +68,7 @@ Item {
                 onActivated: index => root.tab = index
             }
 
-            // Presentation mode (item_187): programs opened from now on are
+            // Presentation mode (item_187): every window (open ones too) is
             // opaque and popups stay quiet. Real state from presentation-mode.sh's
             // file (also Super+Shift+O); a click runs the script.
             GlassButton {

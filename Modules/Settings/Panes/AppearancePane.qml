@@ -220,7 +220,7 @@ Item {
                     ToggleRow {
                         label: "Presentation mode"
                         searchKey: "appearance.presentation"
-                        description: "Programs opened from now on are opaque, kitty turns solid and popups stay quiet (Super+Shift+O)"
+                        description: "All windows go opaque, kitty turns solid and popups stay quiet (Super+Shift+O)"
                         checked: SystemServices.Presentation.active
                         onToggled: value => SystemServices.Presentation.setActive(value)
                     }
