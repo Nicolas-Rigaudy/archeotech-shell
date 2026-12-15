@@ -99,6 +99,9 @@ scan; it shows in the result's `errors`.
   it or holding it, is skipped by every later one, and a `children` source skips any folder that holds, or sits inside,
   another source's path (`~/.cache/paru` is not offered as an app cache because
   `paru` owns `~/.cache/paru/clone`).
+- The Trash row empties with `rm -rf` on `files`, `info` and `expunged`, never
+  `gio trash --empty`: that call makes gvfsd-metadata grow by hundreds of MB on a
+  large Trash and freezes GTK apps (see TROUBLESHOOTING in archeotech-dotfiles).
 - Each entry carries the exact `commands`; paths are shell-quoted (also in a
   `detail_command`, which runs during the scan). The panel shows the commands
   before anything runs.

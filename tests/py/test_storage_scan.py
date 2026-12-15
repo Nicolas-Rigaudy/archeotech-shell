@@ -111,8 +111,7 @@ class SourceFormat(TempHome):
         self.assertEqual(ss.commands_for({"action": "command", "command": "uv cache clean --cache-dir {path}"},
                                          ["/a", "/b c"]),
                          ["uv cache clean --cache-dir /a", "uv cache clean --cache-dir '/b c'"])
-        self.assertEqual(ss.commands_for({"action": "command", "command": "gio trash --empty"}, ["/x"]),
-                         ["gio trash --empty"])
+        self.assertEqual(ss.commands_for({"action": "command", "command": "tool gc"}, ["/x"]), ["tool gc"])
         self.assertEqual(ss.commands_for({"action": "open"}, ["/x"]), [])
 
     def test_shipped_sources_are_valid(self):
@@ -126,6 +125,22 @@ class SourceFormat(TempHome):
         for s in got:
             if s["action"] in ("remove", "trash"):
                 self.assertFalse(s.get("root"), "%s: root sources run a command, never rm" % s["id"])
+
+    def test_shipped_trash_row_empties_without_gio(self):
+        """gio trash --empty wedges gvfsd-metadata on a large Trash (dotfiles item_186)."""
+        got = ss.load_sources([str(_p.parent / "storage-sources.json")], [])
+        trash = next(s for s in got if s["id"] == "trash")
+        self.assertNotIn("gio", trash["command"])
+        self.assertNotIn("requires", trash)
+        blob(self.h(".local/share/Trash/files/big/a"), MB)
+        blob(self.h(".local/share/Trash/info/big.trashinfo"), 100)
+        _, d = self.scan("--sources", self.sources([trash]))
+        self.assertEqual(d["rejected"], [])
+        cmds = [c for e in d["entries"] if e["source"] == "trash" for c in e["commands"]]
+        self.assertEqual(len(cmds), 1)
+        subprocess.run(["sh", "-c", cmds[0]], check=True)
+        self.assertTrue(os.path.isdir(self.h(".local/share/Trash")))
+        self.assertEqual(os.listdir(self.h(".local/share/Trash")), [])
 
 
 class Guard(TempHome):

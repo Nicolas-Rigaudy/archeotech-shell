@@ -45,10 +45,9 @@
       "id": "trash",
       "label": "Trash",
       "path": "$XDG_DATA_HOME/Trash",
-      "requires": "gio",
       "tier": "safe",
       "action": "command",
-      "command": "gio trash --empty",
+      "command": "rm -rf -- {path}/files {path}/info {path}/expunged",
       "cost": "Files in the Trash are gone for good"
     },
     {
