@@ -243,8 +243,9 @@ Item {
                     SearchTarget { key: "wallpaper.layout"; target: wallScreens }
                     readonly property var outputs: (Hardware.Displays.outputs || []).filter(o => o.enabled)
                     property string chosen: ""
-                    // The selection, dropped when that output goes away.
-                    readonly property string sel: outputs.some(o => o.name === chosen) ? chosen : ""
+                    // The selection, dropped when that output goes away; in
+                    // span there is one image and one crop, nothing per screen.
+                    readonly property string sel: !Theming.Wallpapers.span && outputs.some(o => o.name === chosen) ? chosen : ""
                     // The output the slots and picker target (per-screen layout only).
                     readonly property string target: Theming.Wallpapers.perScreen ? sel : ""
                     readonly property var _selOut: outputs.find(o => o.name === sel) || null
@@ -255,8 +256,9 @@ Item {
                         label: "Wallpaper on"
                         configKey: "wallpaper.layout"
                         autoReset: false
-                        description: "One wallpaper everywhere, or its own on each screen"
-                        options: [{ value: "same", label: "All screens" }, { value: "screens", label: "Each screen" }]
+                        description: "One wallpaper everywhere, its own on each screen, or one image across them all"
+                        options: [{ value: "same", label: "All screens" }, { value: "screens", label: "Each screen" },
+                                  { value: "span", label: "Span" }]
                         currentValue: Theming.Wallpapers.layout
                         onSelected: v => Theming.Wallpapers.setLayout(v)
                         onReset: Theming.Wallpapers.setLayout("same")
@@ -268,6 +270,9 @@ Item {
                         movable: false
                         outputs: wallScreens.outputs
                         selected: wallScreens.sel
+                        spanImage: Theming.Wallpapers.span && Theming.Wallpapers.currentPath
+                                   ? Theming.Wallpapers.thumbOf(Theming.Wallpapers.currentPath) : ""
+                        spanAnchor: Theming.Wallpapers.anchorOf("")
                         images: {
                             var m = {}
                             for (var i = 0; i < wallScreens.outputs.length; i++) {
@@ -278,7 +283,7 @@ Item {
                             return m
                         }
                         // A second click on the selected screen goes back to all screens.
-                        onSelect: name => wallScreens.chosen = (name === wallScreens.sel ? "" : name)
+                        onSelect: name => wallScreens.chosen = (Theming.Wallpapers.span || name === wallScreens.sel ? "" : name)
                     }
                     Item { implicitHeight: Commons.Appearance.spacing.s2; Layout.fillWidth: true }
                     Text {
@@ -288,6 +293,7 @@ Item {
                             ? "Editing " + wallScreens.sel + " · " + Hardware.Displays.logicalSize(wallScreens._selOut).w
                               + "×" + Hardware.Displays.logicalSize(wallScreens._selOut).h
                               + (Theming.Wallpapers.perScreen ? "" : " (fit only; the image is the same on all screens)")
+                            : Theming.Wallpapers.span ? "One image across all screens · Keep picks the part shown"
                             : "Editing all screens · click a screen to change it alone"
                         color: Commons.Appearance.colors.textMuted
                         font.pixelSize: Commons.Appearance.font.sizeSm
@@ -296,11 +302,15 @@ Item {
                     Item { implicitHeight: Commons.Appearance.spacing.s2; Layout.fillWidth: true }
                     Divider {}
                     Item { implicitHeight: Commons.Appearance.spacing.s2; Layout.fillWidth: true }
+                    // Span always fills the arrangement: no rotated-screen fit.
+                    readonly property bool _showFit: !Theming.Wallpapers.span
+                    readonly property bool _showKeep: Theming.Wallpapers.span || wallScreens.fit === "fill"
                     // Fit across orientations (item_148 wave 1): how a wallpaper
                     // lies on a screen turned the other way (a portrait monitor);
                     // screens of the image's own orientation always crop from the
                     // centre. Per output, an unset value follows all screens.
                     ButtonGroupRow {
+                        visible: wallScreens._showFit
                         label: "Fit on rotated screens"
                         configKey: "wallpaper.fit"
                         autoReset: false
@@ -313,11 +323,11 @@ Item {
                         onSelected: v => Theming.Wallpapers.setFit(wallScreens.sel, "fit", v)
                         onReset: Theming.Wallpapers.setFit(wallScreens.sel, "fit", "")
                     }
-                    Item { implicitHeight: Commons.Appearance.spacing.s2; Layout.fillWidth: true; visible: wallScreens.fit === "fill" }
-                    Divider { visible: wallScreens.fit === "fill" }
-                    Item { implicitHeight: Commons.Appearance.spacing.s2; Layout.fillWidth: true; visible: wallScreens.fit === "fill" }
+                    Item { implicitHeight: Commons.Appearance.spacing.s2; Layout.fillWidth: true; visible: wallScreens._showFit && wallScreens._showKeep }
+                    Divider { visible: wallScreens._showFit && wallScreens._showKeep }
+                    Item { implicitHeight: Commons.Appearance.spacing.s2; Layout.fillWidth: true; visible: wallScreens._showFit && wallScreens._showKeep }
                     ButtonGroupRow {
-                        visible: wallScreens.fit === "fill"
+                        visible: wallScreens._showKeep
                         label: "Keep"
                         configKey: "wallpaper.anchor"
                         autoReset: false

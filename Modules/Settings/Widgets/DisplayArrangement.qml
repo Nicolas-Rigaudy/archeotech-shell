@@ -20,6 +20,11 @@ Item {
     property string selected: ""
     property bool   movable: true
     property var    images: ({})       // { output name: image path } drawn in the tiles
+    // One image laid across the whole arrangement (wallpaper span): each tile
+    // shows its part, cover-fitted to the bounding box; spanAnchor ("left" |
+    // "centre" | "right", left = top of a tall image) is the part kept.
+    property string spanImage: ""
+    property string spanAnchor: "centre"
     signal select(string name)
     signal moved(string name, int x, int y)
 
@@ -80,7 +85,30 @@ Item {
                         : drag.containsMouse ? Commons.Appearance.colors.accentBorder : Commons.Appearance.colors.borderStrong
             z: drag.drag.active ? 10 : (_sel ? 2 : 1)
 
-            readonly property string _img: root.images[tile.modelData.name] || ""
+            readonly property string _img: root.spanImage ? "" : (root.images[tile.modelData.name] || "")
+            // Span: a window onto the image laid over the bounding box.
+            Item {
+                anchors.fill: parent
+                anchors.margins: tile.border.width
+                visible: root.spanImage !== ""
+                clip: true
+                Image {
+                    x: root._ox - tile.x - tile.border.width
+                    y: root._oy - tile.y - tile.border.width
+                    width: root._bounds.w * root._k
+                    height: root._bounds.h * root._k
+                    source: root.spanImage ? "file://" + root.spanImage : ""
+                    fillMode: Image.PreserveAspectCrop
+                    horizontalAlignment: root.spanAnchor === "left" ? Image.AlignLeft
+                                       : root.spanAnchor === "right" ? Image.AlignRight : Image.AlignHCenter
+                    verticalAlignment: root.spanAnchor === "left" ? Image.AlignTop
+                                     : root.spanAnchor === "right" ? Image.AlignBottom : Image.AlignVCenter
+                    asynchronous: true
+                    sourceSize.width: 640
+                    sourceSize.height: 640
+                    opacity: tile._sel || drag.containsMouse ? 1 : 0.8
+                }
+            }
             Image {
                 // Inside the border, so the image never covers the selection ring.
                 anchors.fill: parent
@@ -95,7 +123,7 @@ Item {
             }
             // A chip behind the labels so they read on any wallpaper.
             Rectangle {
-                visible: tile._img !== ""
+                visible: tile._img !== "" || root.spanImage !== ""
                 anchors.centerIn: labels
                 width: labels.width + 2 * Commons.Appearance.spacing.s2
                 height: labels.height + Commons.Appearance.spacing.s2

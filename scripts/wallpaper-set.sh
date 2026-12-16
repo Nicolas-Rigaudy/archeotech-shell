@@ -6,6 +6,8 @@
 #   wallpaper-set.sh <image> --screen NAME IMAGE ...
 #                                           Same, with its own image on output NAME
 #                                           (others, and unknown outputs, get <image>)
+#   wallpaper-set.sh <image> --span         One image across the whole arrangement: each
+#                                           output shows its part (positions from wlr-randr)
 #   wallpaper-set.sh --toggle-logo <name>   Activate logo by name, or turn off if already active
 #   wallpaper-set.sh --toggle-logo          Turn off active logo (legacy toggle for keybind)
 #   wallpaper-set.sh --restore              Reapply last wallpaper (used at startup)
@@ -32,6 +34,8 @@ CURRENT_LINK="$CACHE_DIR/current"           # stable symlink → current wallpap
 LAST_COLOR="$CACHE_DIR/last-color"
 LAST_COLOR_FOR="$CACHE_DIR/last-color-for"
 LAST_SCREENS="$CACHE_DIR/last-screens"      # "NAME<TAB>IMAGE" per output with its own image
+LAST_SPAN="$CACHE_DIR/last-span"            # present = the last set spans the arrangement
+SPAN=0
 
 # ── Cache key helper ─────────────────────────────────────────────────────────
 # Composites are keyed by a 12-char sha1 of the wallpaper path (see
@@ -495,6 +499,12 @@ composite_logo() {
     local wallpaper="$1" logo_name="$2"
     local MAIN_WALL="$wallpaper"
     local outputs name w h rc=0
+    if [ "$SPAN" = 1 ]; then
+        local src=0
+        span_images "$wallpaper" "$logo_name" >/dev/null || src=$?
+        # No arrangement to read (2): warm the per-screen composites instead.
+        [ "$src" = 2 ] || return "$src"
+    fi
     load_fit_settings   # here, not in output_image's subshells: read config once
     outputs=$(list_outputs)
     [ -n "$outputs" ] || outputs="default 1920 1080"
@@ -538,6 +548,22 @@ apply_wallpaper() {
 
     local outputs name w h img
     load_fit_settings   # once, before output_image's subshells
+    if [ "$SPAN" = 1 ]; then
+        local parts src=0
+        # A part that failed to build is missing from the list: that output
+        # keeps its wallpaper and the run fails (the shell reports it). No
+        # arrangement at all: the plain per-screen path.
+        parts=$(span_images "$wallpaper" "$logo") || src=$?
+        if [ "$src" != 2 ]; then
+            while read -r name img; do
+                [ -n "$name" ] || continue
+                awww img "$img" --outputs "$name" "${swww_opts[@]}" \
+                    || { echo "wallpaper-set: awww failed on $name" >&2; src=1; }
+            done <<<"$parts"
+            return "$src"
+        fi
+        echo "wallpaper-set: no output arrangement (wlr-randr); not spanning" >&2
+    fi
     outputs=$(list_outputs)
     if [ -z "$outputs" ]; then
         img=$(output_image "$wallpaper" "$logo" 1920 1080 "$FIT" "$ANCHOR") || img="$wallpaper"
@@ -553,6 +579,118 @@ apply_wallpaper() {
         awww img "$img" --outputs "$name" "${swww_opts[@]}" \
             || echo "wallpaper-set: awww failed on $name" >&2
     done <<<"$outputs"
+}
+
+# ── Span (item_148 wave 3) ───────────────────────────────────────────────────
+# One image across the whole arrangement. The canvas is the bounding box of
+# the outputs' logical rects (mode / scale, swapped for 90/270), drawn at the
+# largest scale so no output is upscaled from it. The image is cover-fitted to
+# the canvas (the all-screens Keep slides the crop), then each output gets its
+# own rect, resized to its pixel size. Gaps between outputs are simply not
+# shown; there is no bezel compensation. The logo is centred on each output.
+# Per-screen images and fits do not apply.
+#
+# span_plan prints "CW CH" then "name cx cy cw ch pw ph" per enabled output
+# (canvas pixels, then the output's pixel size); nothing (status 1) without
+# wlr-randr or outputs.
+span_plan() {
+    command -v wlr-randr >/dev/null 2>&1 || return 1
+    wlr-randr --json 2>/dev/null | python3 -c '
+import json, re, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(1)
+outs = []
+for o in data if isinstance(data, list) else []:
+    if not isinstance(o, dict) or not o.get("enabled"):
+        continue
+    name = o.get("name") or ""
+    if not re.fullmatch(r"[A-Za-z0-9._:-]+", name):
+        continue
+    mode = next((m for m in o.get("modes") or [] if m.get("current")), None)
+    if not mode:
+        continue
+    w, h = int(mode["width"]), int(mode["height"])
+    if str(o.get("transform", "normal")).endswith(("90", "270")):
+        w, h = h, w
+    try:
+        s = float(o.get("scale") or 1)
+    except Exception:
+        s = 1.0
+    if s <= 0:
+        s = 1.0
+    pos = o.get("position") or {}
+    x, y = float(pos.get("x", 0)), float(pos.get("y", 0))
+    outs.append((name, x, y, w / s, h / s, w, h, s))
+if not outs:
+    sys.exit(1)
+S = max(o[7] for o in outs)
+minx = min(o[1] for o in outs); miny = min(o[2] for o in outs)
+maxx = max(o[1] + o[3] for o in outs); maxy = max(o[2] + o[4] for o in outs)
+CW, CH = max(1, round((maxx - minx) * S)), max(1, round((maxy - miny) * S))
+print(CW, CH)
+for name, x, y, lw, lh, w, h, s in sorted(outs):
+    cx, cy = round((x - minx) * S), round((y - miny) * S)
+    cw, ch = max(1, min(round(lw * S), CW - cx)), max(1, min(round(lh * S), CH - cy))
+    print(name, cx, cy, cw, ch, w, h)
+'
+}
+
+# span_images <wallpaper> <logo>: builds (cached) every output's part and prints
+# "name path" per output. The cache key holds the arrangement, so a moved or
+# new screen builds afresh.
+span_images() {
+    local wallpaper="$1" logo="$2"
+    local plan cw ch arr hash canvas name x y w h pw ph out work ok rc=0
+    load_fit_settings
+    # 2 = no arrangement to read (the caller falls back to per screen);
+    # 1 = some part failed (the parts that built are still printed).
+    plan=$(span_plan) || return 2
+    [ -n "$plan" ] || return 2
+    read -r cw ch <<<"$(head -1 <<<"$plan")"
+    arr=$(printf "%s" "$plan" | sha1sum | head -c 8)
+    hash=$(_wall_hash "$wallpaper")
+    canvas="$COMPOSED_DIR/${hash}-span-${ANCHOR}-${cw}x${ch}.png"
+    if [ ! -f "$canvas" ]; then
+        work=$(mktemp -d "$COMPOSED_DIR/.work.XXXXXX") || return 1
+        ok=0
+        fit_image "$wallpaper" "$cw" "$ch" "$work/canvas.png" fill "$ANCHOR" \
+            && [ -s "$work/canvas.png" ] && mv -f "$work/canvas.png" "$canvas" && ok=1
+        rm -rf "$work"
+        [ "$ok" = 1 ] || { echo "wallpaper-set: could not build the span canvas" >&2; return 1; }
+    fi
+    while read -r name x y w h pw ph; do
+        out="$COMPOSED_DIR/${hash}-${logo:-plain}-span-${ANCHOR}-${arr}-${name}.png"
+        if [ ! -f "$out" ]; then
+            work=$(mktemp -d "$COMPOSED_DIR/.work.XXXXXX") || return 1
+            ok=0
+            if _build_span_part "$wallpaper" "$logo" "$canvas" "$x" "$y" "$w" "$h" "$pw" "$ph" "$work" \
+                && [ -s "$work/out.png" ]; then
+                mv -f "$work/out.png" "$out" && ok=1
+            fi
+            rm -rf "$work"
+            if [ "$ok" != 1 ]; then
+                echo "wallpaper-set: could not build the span part of $name" >&2
+                rc=1
+                continue
+            fi
+        fi
+        echo "$name $out"
+    done < <(tail -n +2 <<<"$plan")
+    return "$rc"
+}
+
+_build_span_part() {
+    local wallpaper="$1" logo="$2" canvas="$3" x="$4" y="$5" w="$6" h="$7" pw="$8" ph="$9" work="${10}"
+    magick "$canvas" -crop "${w}x${h}+${x}+${y}" +repage -resize "${pw}x${ph}!" \
+        "$work/out.png" || return 1
+    [ -n "$logo" ] || return 0
+    local color logo_png
+    color=$(get_wallpaper_color "$wallpaper") || return 1
+    logo_png=$(render_logo "$logo" "$color" "$pw" "$ph" "$work") || return 1
+    [ -s "$logo_png" ] || return 1
+    magick "$work/out.png" "$logo_png" -gravity Center -composite "$work/out.png"
 }
 
 # ── Main logic ────────────────────────────────────────────────────────────────
@@ -575,6 +713,7 @@ case "${1:-}" in
 
         CURRENT="$(active_logo)"
         load_last_screens
+        [ -f "$LAST_SPAN" ] && SPAN=1
 
         if [ -n "$REQUESTED" ] && [ "${LOGO_PATH[$REQUESTED]+set}" != "set" ]; then
             echo "Unknown logo: $REQUESTED" >&2
@@ -612,6 +751,7 @@ case "${1:-}" in
             load_last_screens
             ARGS=("$(cat "$LAST_WALL")")
             for name in "${!SCREEN_IMG[@]}"; do ARGS+=(--screen "$name" "${SCREEN_IMG[$name]}"); done
+            [ -f "$LAST_SPAN" ] && ARGS+=(--span)
             exec "$0" "${ARGS[@]}"
         else
             echo "No previous wallpaper saved." >&2
@@ -664,10 +804,11 @@ case "${1:-}" in
             echo "logo=off"
         fi
         [ -f "$LAST_WALL" ] && echo "wallpaper=$(cat "$LAST_WALL")"
+        if [ -f "$LAST_SPAN" ]; then echo "layout=span"; else echo "layout=per-output"; fi
         ;;
 
     "")
-        echo "Usage: wallpaper-set.sh <image> [--screen NAME IMAGE]..."
+        echo "Usage: wallpaper-set.sh <image> [--screen NAME IMAGE]... | <image> --span"
         echo "       wallpaper-set.sh --toggle-logo [arch|rebel|imperial]"
         echo "       wallpaper-set.sh --restore"
         echo "       wallpaper-set.sh --status"
@@ -683,8 +824,9 @@ case "${1:-}" in
             exit 1
         fi
         while [ $# -gt 0 ]; do
+            if [ "$1" = --span ]; then SPAN=1; shift; continue; fi
             if [ "$1" != --screen ] || [ $# -lt 3 ]; then
-                echo "Usage: wallpaper-set.sh <image> [--screen NAME IMAGE]..." >&2
+                echo "Usage: wallpaper-set.sh <image> [--screen NAME IMAGE]... | <image> --span" >&2
                 exit 2
             fi
             # Output names are plain words (mango prints e.g. DP-3, HDMI-A-1).
@@ -699,6 +841,8 @@ case "${1:-}" in
             shift 3
         done
 
+        # Span puts one image across every output: per-screen images do not apply.
+        if [ "$SPAN" = 1 ]; then SCREEN_IMG=(); : > "$LAST_SPAN"; else rm -f "$LAST_SPAN"; fi
         echo "$WALLPAPER" > "$LAST_WALL"
         save_last_screens
         # Repoint the stable symlink hyprlock's background reads (raw wallpaper,

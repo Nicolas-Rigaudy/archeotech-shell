@@ -5,6 +5,8 @@
 //   light / dark      the all-screens image per mode ("" = keep what is on screen)
 //   fit / anchor      the all-screens fit (screens of the other orientation)
 //   layout            "same" (one image everywhere) | "screens" (an image per screen)
+//                     | "span" (one image across the arrangement, item_148 wave 3;
+//                     uses the all-screens images and Keep, no per-screen fit)
 //   screens           { "<output>": { light, dark, fit, anchor } }; a missing or
 //                     empty field inherits the all-screens value. Fit and anchor
 //                     apply in both layouts; the images only in "screens".
@@ -59,16 +61,18 @@ function screenImages(layout, screens, mode, known) {
     return out
 }
 
-// wallpaper-set.sh arguments: <main> [--screen NAME IMAGE]... (sorted by name).
-function args(main, images) {
+// wallpaper-set.sh arguments: <main> [--screen NAME IMAGE]... (sorted by name),
+// or <main> --span (the screens' own images do not apply then).
+function args(main, images, span) {
     var a = [main]
+    if (span) return a.concat(["--span"])
     var names = Object.keys(_obj(images)).sort()
     for (var i = 0; i < names.length; i++) a.push("--screen", names[i], images[names[i]])
     return a
 }
 
 // A string that is equal for two plans that put the same images on screen.
-function signature(main, images) { return args(main || "", images).join("\n") }
+function signature(main, images, span) { return args(main || "", images, span).join("\n") }
 
 // The image shown on `name`: its own, else the main one.
 function shownOn(main, images, name) { return _obj(images)[name] || main || "" }
@@ -87,8 +91,10 @@ function parseScreens(text) {
 }
 
 // WALLPAPER_CONFIG for wallpaper-set.sh: the fits only (images go as arguments).
-function envConfig(fit, anchor, screens) {
+// Span ignores the screens' own fits, so none are sent.
+function envConfig(fit, anchor, screens, span) {
     var sc = {}
+    if (span) return JSON.stringify({ fit: fit, anchor: anchor, screens: sc })
     var all = _obj(screens)
     var names = Object.keys(all)
     for (var i = 0; i < names.length; i++) {

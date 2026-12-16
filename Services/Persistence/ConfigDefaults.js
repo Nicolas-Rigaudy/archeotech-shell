@@ -35,7 +35,7 @@ var DEFAULTS = {
     "wallpaper.dark":                 "",
     "wallpaper.fit":                  "fill",    // item_148: fill | blur | edges (screens of the other orientation)
     "wallpaper.anchor":               "centre",  // item_148: left | centre | right (fill only)
-    "wallpaper.layout":               "same",    // item_148: same | screens (an image per output)
+    "wallpaper.layout":               "same",    // item_148: same | screens (an image per output) | span (one image across all)
     "wallpaper.screens":              {}         // item_148: { output: { light, dark, fit, anchor } }
 }
 

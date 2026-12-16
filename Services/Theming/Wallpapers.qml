@@ -4,6 +4,7 @@ import Quickshell.Io
 import "../../Commons" as Commons
 import "../Persistence" as Persistence
 import "../Shell" as ShellServices
+import "../Hardware" as Hardware
 import "WallpapersLogic.js" as Logic
 
 // Persistent wallpaper catalogue (picker perf). Scanned ONCE at shell startup
@@ -30,7 +31,7 @@ QtObject {
     readonly property string _thumbsDir:
         (Commons.Paths.cache + "").replace(/^file:\/\//, "") + "/archeotech/wallpaper-thumbs"
 
-    Component.onCompleted: { refresh(); readCurrent() }
+    Component.onCompleted: { refresh(); readCurrent(); _arrangement = _arrangementKey() }
 
     // ── Applied wallpaper ─────────────────────────────────────────────────────
     // Shared by every picker (quick switcher, Settings) so they agree on what is
@@ -40,6 +41,7 @@ QtObject {
     // so those files, not these properties, are the truth.
     property string currentPath: ""
     property var currentScreens: ({})      // { output: path } with their own image
+    property bool currentSpan: false       // the applied image spans the arrangement (last-span)
     property bool _currentRead: false
     // Set as soon as apply() launches: Process.running only turns true once the
     // process has started, and a pick in between would replace the command of
@@ -60,7 +62,7 @@ QtObject {
     // would not be on disk yet. Merged over the inherited environment.
     function fitEnv() {
         return { WALLPAPER_CONFIG: Logic.envConfig(Persistence.Config.get("wallpaper.fit"),
-            Persistence.Config.get("wallpaper.anchor"), root.screens) }
+            Persistence.Config.get("wallpaper.anchor"), root.screens, root.span) }
     }
 
     function readCurrent() { if (!_currentReader.running) _currentReader.running = true }
@@ -75,8 +77,9 @@ QtObject {
         if (applying) { root._pending = { path: path, images: im }; return }
         root.currentPath = path
         root.currentScreens = im
+        root.currentSpan = root.span
         _applyProc.environment = root.fitEnv()
-        _applyProc.command = [Commons.Paths.wallpaperSet].concat(Logic.args(path, im))
+        _applyProc.command = [Commons.Paths.wallpaperSet].concat(Logic.args(path, im, root.span))
         root._launched = true
         _applyProc.running = true
         _launchGuard.restart()
@@ -106,7 +109,7 @@ QtObject {
             root._launched = false
             // A plan that failed is not retried by the mode follow (it would loop);
             // a pick from a picker still tries it again.
-            root._failedSig = exitCode !== 0 ? Logic.signature(root.currentPath, root.currentScreens) : ""
+            root._failedSig = exitCode !== 0 ? root._currentSig() : ""
             var next = root._pending
             root._pending = null
             if (next) root.apply(next.path, next.images)
@@ -119,13 +122,16 @@ QtObject {
         running: false
         // Section markers keep the two files apart in one run.
         command: ["bash", "-c", "d=\"$HOME/.cache/wallpaper\"; cat \"$d/last-wallpaper\" 2>/dev/null; "
-            + "echo @@screens; cat \"$d/last-screens\" 2>/dev/null; true"]
-        onStarted: { _main = ""; _screens = ""; _inScreens = false }
+            + "echo @@screens; cat \"$d/last-screens\" 2>/dev/null; "
+            + "[ -e \"$d/last-span\" ] && echo @@span; true"]
+        onStarted: { _main = ""; _screens = ""; _inScreens = false; _span = false }
         property bool _inScreens: false
+        property bool _span: false
         stdout: SplitParser {
             onRead: line => {
                 var r = root._currentReader
                 if (line === "@@screens") { r._inScreens = true; return }
+                if (line === "@@span") { r._span = true; return }
                 if (r._inScreens) r._screens += line + "\n"
                 else if (line.trim()) r._main = line.trim()
             }
@@ -133,6 +139,7 @@ QtObject {
         onExited: {
             if (_main) root.currentPath = _main
             root.currentScreens = Logic.parseScreens(_screens)
+            root.currentSpan = _span
             root._currentRead = true
             root._applyModeSlot()
         }
@@ -159,6 +166,11 @@ QtObject {
     // config (a new monitor, after a dock) get the all-screens image and fit.
     readonly property string layout: Persistence.Config.get("wallpaper.layout")
     readonly property bool perScreen: root.layout === "screens"
+    // layout "span" (wave 3): the all-screens image across the whole
+    // arrangement, each output showing its part; Keep slides the crop, the
+    // screens' own images and fits do not apply.
+    readonly property bool span: root.layout === "span"
+    function _currentSig() { return Logic.signature(root.currentPath, root.currentScreens, root.currentSpan) }
     readonly property var screens: Persistence.Config.get("wallpaper.screens")
     function _imagesFor(mode) {
         return Logic.screenImages(root.layout, root.screens, mode)
@@ -313,9 +325,9 @@ QtObject {
         var main = root.slotPath(root.mode) || root.currentPath
         if (!main) return
         var im = root._imagesFor(root.mode)
-        var sig = Logic.signature(main, im)
-        var key = sig + "\n" + Logic.signature(root.currentPath, root.currentScreens)
-        if (sig === Logic.signature(root.currentPath, root.currentScreens) || sig === root._failedSig) return
+        var sig = Logic.signature(main, im, root.span)
+        var key = sig + "\n" + root._currentSig()
+        if (sig === root._currentSig() || sig === root._failedSig) return
         // Already checked against this screen state: its missing files left
         // nothing to apply. Skips a bash run on every readCurrent.
         if (key === root._checkedKey) return
@@ -353,8 +365,8 @@ QtObject {
             var im = {}
             for (var k in existProc.images)
                 if (f[existProc.images[k]]) im[k] = existProc.images[k]
-            var sig = Logic.signature(path, im)
-            if (sig === Logic.signature(root.currentPath, root.currentScreens) || sig === root._failedSig) {
+            var sig = Logic.signature(path, im, root.span)
+            if (sig === root._currentSig() || sig === root._failedSig) {
                 root._checkedKey = existProc.key
                 return
             }
@@ -366,6 +378,31 @@ QtObject {
     onDarkPathChanged: _followMode()
     onLayoutChanged: _followMode()
     onScreensChanged: _followMode()
+
+    // Span follows the arrangement: a screen plugged, moved, rotated or
+    // rescaled re-cuts the parts (debounced, the compositor settles first).
+    // Seeded on creation, so the first real change is never taken for the
+    // initial read; Displays' re-reads after each apply match and do nothing.
+    function _arrangementKey() {
+        return (Hardware.Displays.outputs || []).filter(o => o.enabled).map(o => {
+            const s = Hardware.Displays.logicalSize(o)
+            return [o.name, o.x, o.y, s.w, s.h, o.scale].join(",")
+        }).sort().join(";")
+    }
+    property string _arrangement: ""
+    property Connections _displaysConn: Connections {
+        target: Hardware.Displays
+        function onOutputsChanged() {
+            var a = root._arrangementKey()
+            if (a === root._arrangement) return
+            root._arrangement = a
+            if (root.span && a !== "") root._spanFollow.restart()
+        }
+    }
+    property Timer _spanFollow: Timer {
+        interval: 1000
+        onTriggered: if (root.span && root.currentSpan && root.currentPath) root.reapply()
+    }
     on_PaletteReadyChanged: _followMode()
     property Connections _readyConn: Connections {
         target: Persistence.Config

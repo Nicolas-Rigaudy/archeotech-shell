@@ -51,6 +51,9 @@ TestCase {
         verify(Logic.signature("/m.png", im) !== Logic.signature("/m.png", {}))
         compare(Logic.shownOn("/m.png", im, "A"), "/a.png")
         compare(Logic.shownOn("/m.png", im, "B"), "/m.png")
+        // Span (wave 3): one image across, the screens' own images dropped.
+        compare(Logic.args("/m.png", im, true).join(" "), "/m.png --span")
+        verify(Logic.signature("/m.png", {}, true) !== Logic.signature("/m.png", {}))
     }
 
     function test_parse_screens() {
@@ -66,5 +69,8 @@ TestCase {
         compare(e.screens["DP-3"].anchor, "right")
         verify(e.screens["DP-3"].dark === undefined, "images go as arguments")
         compare(e.screens["HDMI-A-1"].fit, "zoom", "the script validates")
+        var s = JSON.parse(Logic.envConfig("blur", "left", screens, true))
+        compare(JSON.stringify(s.screens), "{}", "span ignores the screens' fits")
+        compare(s.anchor, "left")
     }
 }
