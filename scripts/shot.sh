@@ -22,6 +22,7 @@
 #   shot.sh --notify --burst 6 -i 1 out.png  # fire a toast, capture 6 frames 1s
 #                                            #   apart → out-000.png … out-005.png
 #   shot.sh --outputs 2 out.png              # two headless outputs side by side
+#   shot.sh --module ../crow-agents.wt out.png  # this module checkout replaces the installed one
 #   shot.sh --mango-line 'devicerule=type:keyboard,repeat_rate:40' out.png
 #                                            # append a line to the nested mango config
 #                                            #   (repeatable; still passes the command guard)
@@ -103,6 +104,7 @@ EXEC=""             # shell command run inside the nested session before capture
 RENDERER=pixman     # wlroots renderer: pixman (default, goldens) | gles2 (GPU, scenefx effects)
 MANGO_LIBS=""        # dir of locally built libs (e.g. a patched scenefx) for the nested session
 MANGO_CONFIG=""      # base mango config instead of the real one (--mango-config)
+MODULES=()          # user module dirs linked into the fake modules dir (--module)
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -130,6 +132,7 @@ while [ $# -gt 0 ]; do
     --exec)     EXEC="$2"; shift 2 ;;
     --renderer) RENDERER="$2"; shift 2 ;;
     --mango-libs) MANGO_LIBS="$(readlink -f "$2")"; shift 2 ;;
+    --module)   MODULES+=("$(readlink -f "$2")"); shift 2 ;;
     -*)         echo "unknown flag: $1" >&2; exit 2 ;;
     *)          OUT="$1"; shift ;;
   esac
@@ -201,6 +204,14 @@ if [ "$FRESH" = 0 ]; then
     cp "${MANGO_CONFIG:-$REAL_HOME/.config/mango/config.conf}" "$FH/.config/mango/config.conf"
   fi
 fi
+# --module DIR: this module checkout replaces the installed one of the same
+# folder name (e.g. a worktree of crow-agents), so renders show unlanded work.
+for m in "${MODULES[@]}"; do
+  [ -f "$m/module.json" ] || { echo "no module.json in --module $m" >&2; rm -rf "$RUN"; exit 2; }
+  mkdir -p "$FH/.local/share/archeotech/modules"
+  rm -rf "$FH/.local/share/archeotech/modules/$(basename "$m")"
+  ln -s "$m" "$FH/.local/share/archeotech/modules/$(basename "$m")"
+done
 # ~/.local/bin is an ALLOWLIST, not a symlink to the real dir: some user scripts
 # act on the live session by process name (theme-switch sends SIGUSR1 to every
 # kitty; mango-reload/shell-reload pkill quickshell). Only scripts that are safe
