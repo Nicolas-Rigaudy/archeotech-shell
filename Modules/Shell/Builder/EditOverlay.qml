@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls
 import QtQuick.Effects
 import "../../../Commons" as Commons
 import "../../../Commons/Primitives" as Prim
@@ -294,18 +295,26 @@ Item {
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: "Drag chips to move · Esc to exit"
+                text: "Drag chips to move · hover an edge to change its type · Esc to exit"
                 color: Commons.Appearance.colors.textSecondary
                 font.family: Commons.Appearance.font.family
                 font.pixelSize: Commons.Appearance.font.sizeSm
             }
-            // Frame style (S22): framed (hugs screen) ↔ pill (floating, rounded).
-            Prim.GlassButton {
+            // Frame style (S22): framed ↔ pill, a labelled pick-one selector (rule 8).
+            Text {
                 anchors.verticalCenter: parent.verticalCenter
-                readonly property bool on: editOverlay._cfg.pillMode()
-                text: on ? "󰗖  Pill frame" : "󰝤  Framed"
-                active: on
-                onClicked: editOverlay._cfg.setPillMode(!editOverlay._cfg.pillMode())
+                text: "Frame"
+                color: Commons.Appearance.colors.textSecondary
+                font.family: Commons.Appearance.font.family
+                font.pixelSize: Commons.Appearance.font.sizeSm
+            }
+            Prim.SegmentedControl {
+                id: frameSeg
+                anchors.verticalCenter: parent.verticalCenter
+                implicitWidth: 150
+                model: [ { label: "Framed" }, { label: "Pill" } ]
+                currentIndex: editOverlay._cfg.pillMode() ? 1 : 0
+                onActivated: (i) => editOverlay._cfg.setPillMode(i === 1)
             }
             Prim.GlassButton {
                 anchors.verticalCenter: parent.verticalCenter
@@ -338,6 +347,15 @@ Item {
             // edge (like the live shell); a bar stretches the whole edge instead.
             readonly property int    _stripCount: (!_isBar && _on) ? editOverlay._list(side, "").length : 0
             readonly property int    _stripLen: Math.max(48, _stripCount * 30 + Math.max(0, _stripCount - 1) * 6 + 20)
+            // The type selector shows only for the hovered (or keyboard-focused)
+            // edge; the 400 ms grace lets the pointer cross from mock to selector.
+            property bool _reveal: false
+            readonly property bool _hovered: mockHover.hovered || toolHover.hovered || _typeSeg.activeFocus
+            on_HoveredChanged: {
+                if (_hovered) { _hideTimer.stop(); _reveal = true }
+                else _hideTimer.restart()
+            }
+            Timer { id: _hideTimer; interval: 400; onTriggered: sideCard._reveal = false }
 
             // Silhouette pinned to the edge: horizontal sides stretch L↔R and pin
             // top/bottom; vertical sides stretch T↔B and pin left/right. Ends are
@@ -371,6 +389,7 @@ Item {
                 opacity: sideCard._on ? 1 : 0.5
                 border.width: 1
                 border.color: Commons.Appearance.colors.glassBorder
+                HoverHandler { id: mockHover }
 
                 // "Off" hint on a disabled edge.
                 Text {
@@ -661,6 +680,10 @@ Item {
                 id: toolbar
                 columns: sideCard._horizontal ? 2 : 1
                 spacing: Commons.Appearance.spacing.s2
+                // Kept visible at opacity 0 so Tab can still reach the selector.
+                opacity: sideCard._reveal ? 1 : 0
+                Behavior on opacity { Commons.Tween {} }
+                HoverHandler { id: toolHover }
                 anchors.horizontalCenter: sideCard._horizontal ? mock.horizontalCenter : undefined
                 anchors.verticalCenter:   sideCard._horizontal ? undefined : mock.verticalCenter
                 anchors.top:    sideCard.side === "top"    ? mock.bottom : undefined
@@ -691,7 +714,7 @@ Item {
 
     // ── Widget Library — always-visible, squarish, centred picker of every
     // addable widget, grouped into functional sections and laid out in an aligned
-    // two-column grid so ragged pill widths don't hurt readability. Drag a tile
+    // three-column grid so ragged pill widths don't hurt readability. Drag a tile
     // onto a mock zone to add it; drag an existing chip back here to remove it
     // (KDE-style — no separate trash). Turns red as a remove target on hover.
     RectangularShadow {
@@ -703,9 +726,20 @@ Item {
     Rectangle {
         id: library
         z: 140
-        anchors.centerIn: parent
+        // Centred in the band between the top and bottom edge mocks and their
+        // selectors; the sections scroll when they do not fit (720p).
+        // The reserves mirror the mock margins + thickness (46) + selector
+        // height in sideCard: update them together.
+        readonly property int _topReserve: 166      // 64 + 46 + selector + margins
+        readonly property int _bottomReserve: 118   // 16 + 46 + selector + margins
+        readonly property int _band: Math.max(0, parent.height - _topReserve - _bottomReserve)
+        readonly property int _pad: Commons.Appearance.spacing.s4
+        readonly property int _natural: libHeader.implicitHeight + libSections.implicitHeight
+                                        + manageBtn.implicitHeight + 2 + 2 * libCol.spacing + 2 * _pad
+        anchors.horizontalCenter: parent.horizontalCenter
         width: 470
-        height: Math.min(parent.height - 120, libCol.implicitHeight + 28)
+        height: Math.min(_band, _natural)
+        y: _topReserve + Math.round((_band - height) / 2)
         radius: Commons.Appearance.radius.lg
         gradient: Gradient {
             GradientStop { position: 0.0; color: Commons.Appearance.colors.glassSheenTop }
@@ -720,10 +754,11 @@ Item {
 
         ColumnLayout {
             id: libCol
-            anchors { left: parent.left; right: parent.right; top: parent.top; margins: Commons.Appearance.spacing.s4 }
+            anchors { fill: parent; margins: library._pad }
             spacing: Commons.Appearance.spacing.s3
 
             ColumnLayout {
+                id: libHeader
                 Layout.fillWidth: true
                 spacing: 2
                 Text {
@@ -745,7 +780,26 @@ Item {
                 }
             }
 
-            // Functional sections, each an aligned two-column grid.
+            // Functional sections, each an aligned three-column grid, in a
+            // scroller. Tiles set preventStealing, so pressing one and moving
+            // starts a widget drag; the list scrolls by wheel or from the gaps.
+            Flickable {
+                id: libFlick
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                contentWidth: width
+                contentHeight: libSections.implicitHeight
+                clip: true
+                flickableDirection: Flickable.VerticalFlick
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+            ColumnLayout {
+                id: libSections
+                // Leave room for the scrollbar when the list overflows.
+                width: libFlick.width - (libFlick.contentHeight > libFlick.height ? 10 : 0)
+                spacing: Commons.Appearance.spacing.s3
+
             Repeater {
                 model: ["System", "Info", "Panels & launchers", "Plugins", "More"]
                 delegate: ColumnLayout {
@@ -825,6 +879,7 @@ Item {
                                     id: libMa
                                     anchors.fill: parent
                                     hoverEnabled: true
+                                    preventStealing: true   // the scroller must not take a tile drag
                                     cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
                                     property real _px: 0
                                     property real _py: 0
@@ -849,9 +904,13 @@ Item {
                 }
             }
 
+            }   // libSections
+            }   // libFlick
+
             // Manage / get more widgets → opens the Plugins & modules settings pane
             // (the manager; the community index/install lands there in 0.27).
             Prim.GlassButton {
+                id: manageBtn
                 Layout.fillWidth: true
                 Layout.topMargin: 2
                 text: "󰏗  Manage & get more widgets  →"
