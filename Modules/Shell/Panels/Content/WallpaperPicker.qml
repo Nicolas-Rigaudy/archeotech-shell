@@ -80,7 +80,7 @@ Item {
                 active: SystemServices.Presentation.active
                 onClicked: SystemServices.Presentation.toggle()
                 Row {
-                    spacing: 7
+                    spacing: Commons.Appearance.spacing.s2
                     readonly property color _fg: presentBtn.active
                         ? Commons.Appearance._surfaceColor(Commons.Appearance.buttonSurface.activeText)
                         : Commons.Appearance.colors.textSecondary
@@ -97,7 +97,7 @@ Item {
                         text: "Present"
                         color: parent._fg
                         font.pixelSize: Commons.Appearance.font.sizeMd
-                        font.weight: presentBtn.active ? Font.DemiBold : Font.Normal
+                        font.weight: presentBtn.active ? Commons.Appearance.font.weightSemibold : Commons.Appearance.font.weightRegular
                         font.family: Commons.Appearance.font.family
                     }
                 }

@@ -847,6 +847,7 @@ QtObject {
         readonly property int  weightSemibold: Font.DemiBold
         readonly property int  weightBold:     Font.Bold
         readonly property int  weightLight:    Font.Light
+        readonly property real trackingNone:   0
         readonly property real trackingLabel:  1.5
         readonly property real trackingWide:   1.2
         readonly property real trackingDisplay: root._tok("font", "trackingDisplay", 1.0)

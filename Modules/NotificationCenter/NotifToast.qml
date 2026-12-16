@@ -166,7 +166,7 @@ Item {
                         color: _cap ? housing.item.captionColor : Commons.Appearance.colors.textMuted
                         font.pixelSize: _cap ? Commons.Appearance.font.size2xs : Commons.Appearance.font.sizeSm
                         font.family: _cap ? Commons.Appearance.font.mono : Commons.Appearance.font.family
-                        font.letterSpacing: _cap ? Commons.Appearance.font.trackingDisplay : 0
+                        font.letterSpacing: _cap ? Commons.Appearance.font.trackingDisplay : Commons.Appearance.font.trackingNone
                         Layout.fillWidth: true
                         elide: Text.ElideRight
                     }
@@ -199,7 +199,7 @@ Item {
                     font.pixelSize: housing.active ? Commons.Appearance.font.size2xl : Commons.Appearance.font.sizeMd
                     font.family: housing.active ? Commons.Appearance.font.display : Commons.Appearance.font.family
                     font.capitalization: housing.active ? Commons.Appearance.font.displayCase : Font.MixedCase
-                    font.letterSpacing: font.capitalization === Font.AllUppercase ? Commons.Appearance.font.trackingDisplay : 0
+                    font.letterSpacing: font.capitalization === Font.AllUppercase ? Commons.Appearance.font.trackingDisplay : Commons.Appearance.font.trackingNone
                     font.weight: housing.active ? Commons.Appearance.font.weightBold : Commons.Appearance.font.weightMedium
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
