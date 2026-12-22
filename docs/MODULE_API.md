@@ -65,6 +65,7 @@ folder appears in the palette immediately.
 | `desktop-widget` | placed free-floating on the desktop layer. | ⏳ Sprint 21 Chunk 3 |
 | `screensaver-source` | `entry` fills every output while the screensaver runs. See [SCREENSAVER_API.md](SCREENSAVER_API.md). | ✅ |
 | `screensaver-card` | `entry` is drawn above the source, or replaces it. | ✅ |
+| `wallpaper-source` | `entry` chooses the wallpaper while it is the active source. See [WALLPAPER_API.md](WALLPAPER_API.md). | ✅ |
 
 A module may list several. When placed on a strip, `panel-content` wins over
 `strip-icon` (the richer behaviour); on a bar zone, `bar-zone` is used.
