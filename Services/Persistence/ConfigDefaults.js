@@ -41,7 +41,10 @@ var DEFAULTS = {
     "wallpaper.fit":                  "fill",    // item_148: fill | blur | edges (screens of the other orientation)
     "wallpaper.anchor":               "centre",  // item_148: left | centre | right (fill only)
     "wallpaper.layout":               "same",    // item_148: same | screens (an image per output) | span (one image across all)
-    "wallpaper.screens":              {}         // item_148: { output: { light, dark, fit, anchor } }
+    "wallpaper.screens":              {},        // item_148: { output: { light, dark, fixed, fit, anchor } }
+    "wallpaper.source":               "mode",    // item_146: mode (light/dark slots) | fixed | plugin:<id>
+    "wallpaper.fixed":                "",        // item_146: the image of the fixed source
+    "wallpaper.options":              {}         // item_146: { "<module id>": { ... } } for wallpaper plugins
 }
 
 function has(key) { return DEFAULTS.hasOwnProperty(key) }

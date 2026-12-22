@@ -47,7 +47,7 @@ QtObject {
     // process has started, and a pick in between would replace the command of
     // a run already launching (and be lost).
     property bool _launched: false
-    readonly property bool applying: _launched || _applyProc.running
+    readonly property bool applying: _launched || _applyProc.running || _logoProc.running
 
     // The catalogue thumbnail of a wallpaper (the image itself when it has none).
     function thumbOf(path) {
@@ -68,11 +68,12 @@ QtObject {
     function readCurrent() { if (!_currentReader.running) _currentReader.running = true }
 
     // apply(path[, images]): `path` on every output, `images` ({ output: path })
-    // on the outputs with their own (default: the current mode's per-screen
-    // images, none in the "same" layout).
+    // on the outputs with their own (default: the active slot's per-screen
+    // images, none in the "same" layout). Internal: a picker calls choose(), a
+    // plugin proposes (item_146), so only the active source gets here.
     function apply(path, images) {
         if (!path) return
-        var im = images !== undefined ? images : root._imagesFor(root.mode)
+        var im = images !== undefined ? images : root._imagesFor(root.activeSlot)
         // One wallpaper-set at a time; the last request wins once it exits.
         if (applying) { root._pending = { path: path, images: im }; return }
         root.currentPath = path
@@ -87,14 +88,40 @@ QtObject {
     // A run that never started (no exit follows) must not block later picks.
     property Timer _launchGuard: Timer {
         interval: 5000
-        onTriggered: if (root._launched && !root._applyProc.running) {
-            root._launched = false
-            var next = root._pending
-            root._pending = null
-            if (next) root.apply(next.path, next.images)
-            else root.readCurrent()
-        }
+        onTriggered: if (root._launched && !root._applyProc.running && !root._logoProc.running) root._runNext()
     }
+    // After a run: the waiting logo, then the waiting wallpaper, else re-read.
+    function _runNext() {
+        root._launched = false
+        if (root._logoWant !== null) { _runLogo(); return }
+        var next = root._pending
+        root._pending = null
+        if (next) root.apply(next.path, next.images)
+        else root.readCurrent()
+    }
+
+    // Logo overlay: redraws the applied wallpaper, so it takes its turn with the
+    // applies. `args` is what follows --toggle-logo ([] or [name]).
+    property var _logoWant: null
+    readonly property bool logoBusy: _logoWant !== null || _logoProc.running
+    function toggleLogo(args) {
+        root._logoWant = args
+        if (!applying) _runLogo()
+    }
+    function _runLogo() {
+        _logoProc.environment = root.fitEnv()
+        _logoProc.command = [Commons.Paths.wallpaperSet, "--toggle-logo"].concat(root._logoWant)
+        root._launched = true
+        _logoProc.running = true
+        root._logoWant = null
+        _launchGuard.restart()
+    }
+    property Process _logoProc: Process {
+        running: false
+        onRunningChanged: if (running) root._launchGuard.stop()
+        onExited: root._runNext()
+    }
+
     // Re-send the applied wallpaper, e.g. after a Fit setting changed.
     function reapply() { apply(root.currentPath, root.currentScreens) }
     property var _pending: null
@@ -106,14 +133,10 @@ QtObject {
         // (which also re-checks the mode's slot) rather than trust the pick.
         onRunningChanged: if (running) root._launchGuard.stop()
         onExited: (exitCode) => {
-            root._launched = false
             // A plan that failed is not retried by the mode follow (it would loop);
             // a pick from a picker still tries it again.
             root._failedSig = exitCode !== 0 ? root._currentSig() : ""
-            var next = root._pending
-            root._pending = null
-            if (next) root.apply(next.path, next.images)
-            else root.readCurrent()
+            root._runNext()
         }
     }
     property Process _currentReader: Process {
@@ -141,8 +164,98 @@ QtObject {
             root.currentScreens = Logic.parseScreens(_screens)
             root.currentSpan = _span
             root._currentRead = true
-            root._applyModeSlot()
+            root._applyPlan()
         }
+    }
+
+    // ── Source (item_146) ─────────────────────────────────────────────────────
+    // Who chooses the wallpaper, one at a time (docs/WALLPAPER_API.md): "mode"
+    // (the light/dark slots below), "fixed" (one image for both) or
+    // "plugin:<id>". A plugin only proposes: just the active one is loaded, and
+    // every source goes through _applyPlan, so two can never apply over each other.
+    readonly property string savedSource: Persistence.Config.get("wallpaper.source")
+    readonly property string source: Logic.activeSource(savedSource, root._pluginUsable)
+    readonly property string pluginId: Logic.pluginId(source)
+    readonly property string activeSlot: Logic.activeSlot(source, mode)
+    // Until the modules are scanned a saved plugin looks missing: wait, rather
+    // than flash the mode's wallpaper at startup.
+    readonly property bool _sourceReady: Logic.pluginId(savedSource) === "" || ShellServices.ModuleRegistry.ready
+    function _pluginUsable(id) {
+        const reg = ShellServices.ModuleRegistry
+        return reg.canLiveIn(id, Logic.PLUGIN_TARGET) && reg.isEnabled(id) && reg.isCompatible(id)
+    }
+    // [{ value, label }] for the Settings selector.
+    readonly property var sources: [{ value: "mode", label: "Light and dark" }, { value: "fixed", label: "Fixed" }]
+        .concat(ShellServices.ModuleRegistry.modulesFor([Logic.PLUGIN_TARGET])
+            .map(m => ({ value: "plugin:" + m.id, label: m.name || m.id })))
+
+    // False for a source that does not exist or cannot be used.
+    function setSource(v) {
+        if (Logic.activeSource(v, root._pluginUsable) !== v) return false
+        // The first switch to Fixed keeps what is on screen.
+        if (v === "fixed" && !root.fixedPath && root.currentPath) {
+            if (root.perScreen)
+                for (const name in root.currentScreens) root._setScreen(name, "fixed", root.currentScreens[name])
+            Persistence.Config.set("wallpaper.fixed", root.currentPath)
+        }
+        if (v === Persistence.Config.defaultFor("wallpaper.source")) Persistence.Config.reset("wallpaper.source")
+        else Persistence.Config.set("wallpaper.source", v)
+        return true
+    }
+    // The previous source's waiting apply and unfinished check are dropped.
+    onSourceChanged: {
+        root._pending = null
+        root._failedSig = ""
+        root._checkedKey = ""
+        if (existProc.running) existProc.again = true
+        _followMode()
+    }
+    on_SourceReadyChanged: _followMode()
+
+    // Contract properties, set on the plugin's entry when it declares them.
+    readonly property var _pluginValues: {
+        if (!root.pluginId) return {}   // no catalogue filtering while unused
+        const m = ShellServices.ModuleRegistry.moduleFor(root.pluginId)
+        return {
+            "appearance": Commons.Appearance,
+            "config": Object.assign({}, ShellServices.WidgetRegistry.schemaDefaults(m ? m.configSchema : null),
+                                    Persistence.Config.get("wallpaper.options")[root.pluginId] || {}),
+            "animate": Commons.Appearance.animScale > 0 && !Commons.Appearance.reducedMotion,
+            "mode": root.mode,
+            "layout": root.layout,
+            "outputs": (Hardware.Displays.outputs || []).filter(o => o.enabled).map(o => {
+                const s = Hardware.Displays.logicalSize(o)
+                return { name: o.name, width: s.w, height: s.h }
+            }),
+            "wallpapers": root.list.filter(w => (!w.pack || w.pack === root.packId) && root.suits(w.path, root.mode))
+                                   .map(w => w.path)
+        }
+    }
+    on_PluginValuesChanged: _inject()
+    function _inject() {
+        const it = _plugin.item
+        if (it) for (const k in root._pluginValues) if (k in it) it[k] = root._pluginValues[k]
+    }
+    property Loader _plugin: Loader {
+        source: root.pluginId ? ShellServices.ModuleRegistry.entryUrl(root.pluginId) : ""
+        onLoaded: root._inject()
+        onStatusChanged: if (status === Loader.Error)
+            console.warn("[Wallpapers] failed to load source", root.pluginId)
+    }
+    readonly property var _proposal: _plugin.item
+        ? { path: _plugin.item.path, screens: _plugin.item.screens } : null
+    on_ProposalChanged: if (_proposal) _followMode()
+    // A live wallpaper: a Component drawn on every output above the image
+    // (Modules/Wallpaper/WallpaperSurface.qml), null when the source has none.
+    readonly property Component surface: (_plugin.item && _plugin.item.surface) || null
+
+    function status() {
+        return JSON.stringify({
+            source: root.source, saved: root.savedSource, mode: root.mode,
+            path: root.currentPath, screens: root.currentScreens,
+            surface: root.surface !== null, applying: root.applying,
+            sources: root.sources.map(s => s.value)
+        })
     }
 
     // ── Per-mode wallpapers (item_140) ────────────────────────────────────────
@@ -158,6 +271,7 @@ QtObject {
     readonly property string mode: Commons.Appearance.isLight ? "light" : "dark"
     readonly property string lightPath: Persistence.Config.get("wallpaper.light")
     readonly property string darkPath: Persistence.Config.get("wallpaper.dark")
+    readonly property string fixedPath: Persistence.Config.get("wallpaper.fixed")
 
     // ── Per screen (item_148 wave 2) ─────────────────────────────────────────
     // layout "same": one image everywhere; "screens": each output may hold its
@@ -202,34 +316,37 @@ QtObject {
     readonly property bool _paletteReady: !!(Commons.Appearance._data && Commons.Appearance._data.mode)
         && (Persistence.Config.get("appearance.activePack", "") === "" || Commons.Appearance.activePackDir !== "")
 
-    // The wallpaper a slot holds ("light" | "dark"; "" = the current mode's), for
+    // The wallpaper a slot holds ("light" | "dark" | "fixed"; "" = the active one), for
     // all screens, or for output `screen` in the per-screen layout ("" = unset,
     // the all-screens one shows).
     function slotPath(slot, screen) {
-        var s = slot || root.mode
+        var s = slot || root.activeSlot
         if (screen && root.perScreen) return Logic.screenValue(root.screens, screen, s)
-        return s === "light" ? root.lightPath : root.darkPath
+        return s === "fixed" ? root.fixedPath : s === "light" ? root.lightPath : root.darkPath
     }
     // What a picker marks for a slot: the slot's wallpaper, or (an empty slot of
     // the current mode) the one on screen. An output with no image of its own
-    // marks the all-screens one.
+    // marks the all-screens one. Under a plugin: what is on screen.
     function markedPath(slot, screen) {
-        var s = slot || root.mode
+        if (root.pluginId && !slot) return screen ? root.shownOn(screen) : root.currentPath
+        var s = slot || root.activeSlot
         if (screen && root.perScreen) {
             const own = root.slotPath(s, screen)
             if (own) return own
         }
-        return root.slotPath(s) || (s === root.mode ? root.currentPath : "")
+        return root.slotPath(s) || (s === root.activeSlot ? root.currentPath : "")
     }
 
-    // A pick from a picker: fills `slot` (default: the current mode's), of output
+    // A pick from a picker: fills `slot` (default: the active one), of output
     // `screen` in the per-screen layout, and is applied only when that slot is
-    // the current mode's.
+    // the active one. Under a plugin such a pick ends the plugin first, or its
+    // next proposal would undo it.
     function choose(path, slot, screen) {
-        var s = slot || root.mode
+        var s = slot || root.activeSlot
+        if (root.pluginId && s === root.activeSlot) root.setSource("mode")
         if (screen && root.perScreen) {
             root._setScreen(screen, s, path)
-            if (s === root.mode) {
+            if (s === root.activeSlot) {
                 const im = Object.assign({}, root._imagesFor(s))
                 im[screen] = path
                 apply(root.slotPath(s) || root.currentPath || path, im)
@@ -237,13 +354,13 @@ QtObject {
             return
         }
         Persistence.Config.set("wallpaper." + s, path)
-        if (s === root.mode) apply(path)
+        if (s === root.activeSlot) apply(path)
     }
     // Back to the all-screens image for one output's slot.
     function clearScreen(screen, slot) {
-        var s = slot || root.mode
+        var s = slot || root.activeSlot
         root._setScreen(screen, s, "")
-        if (s === root.mode) _followMode()
+        if (s === root.activeSlot) _followMode()
     }
 
     // ── Brightness (which mode a wallpaper suits) ───────────────────────────
@@ -308,23 +425,29 @@ QtObject {
     // Settled, so a theme switch (palette file rewritten, pack resolved at boot)
     // applies once, after the mode has stopped moving. The timer re-reads the
     // applied wallpaper first (it may have changed outside the shell); the reader
-    // then applies the mode's slot if it differs.
+    // then applies the active source's plan if it differs.
     function _followMode() { _follow.restart() }
     property Timer _follow: Timer {
         interval: 800
         onTriggered: root.readCurrent()
     }
-    function _applyModeSlot() {
-        if (!Persistence.Config.ready || !root._currentRead || !root._scanned || !root._paletteReady) return
+    // What the active source wants on screen ({ main, images }); null = keep it.
+    function _plan() {
+        if (root.pluginId) return Logic.proposalPlan(root._proposal, root.layout, root.currentPath)
+        var main = root.slotPath(root.activeSlot) || root.currentPath
+        return main ? { main: main, images: root._imagesFor(root.activeSlot) } : null
+    }
+    function _applyPlan() {
+        if (!root._sourceReady || !Persistence.Config.ready || !root._currentRead || !root._scanned || !root._paletteReady) return
         if (root.applying) return
         // Any saved wallpaper applies, in the catalogue or not (another pack's,
         // a file outside the wallpaper folders; owner, 2026-11-24): only files
         // that no longer exist are dropped (_existProc), so a deleted one is
         // never handed to wallpaper-set.sh. An empty main slot keeps the image
         // on screen.
-        var main = root.slotPath(root.mode) || root.currentPath
-        if (!main) return
-        var im = root._imagesFor(root.mode)
+        var plan = root._plan()
+        if (!plan) return
+        var main = plan.main, im = plan.images
         var sig = Logic.signature(main, im, root.span)
         var key = sig + "\n" + root._currentSig()
         if (sig === root._currentSig() || sig === root._failedSig) return
@@ -356,7 +479,7 @@ QtObject {
             onRead: line => { if (line) existProc.found[line] = true }
         }
         onExited: {
-            if (existProc.again) { existProc.again = false; root._applyModeSlot(); return }
+            if (existProc.again) { existProc.again = false; root._applyPlan(); return }
             // A pick started meanwhile wins; its readCurrent re-runs this check.
             if (root.applying) return
             var f = existProc.found
@@ -376,6 +499,7 @@ QtObject {
     onModeChanged: _followMode()
     onLightPathChanged: _followMode()
     onDarkPathChanged: _followMode()
+    onFixedPathChanged: _followMode()
     onLayoutChanged: _followMode()
     onScreensChanged: _followMode()
 

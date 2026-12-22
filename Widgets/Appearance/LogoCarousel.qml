@@ -8,7 +8,7 @@ import "../../Services/Theming" as Theming
 // Imperial), matching the wallpaper + theme carousels. Each tile renders the
 // SAME SVG used by wallpaper-set.sh — read via FileView with LOGO_COLOR
 // substituted in-memory so the glyph tracks the theme text colour. Apply goes
-// through wallpaper-set.sh so this UI and the bash keybind stay in sync.
+// through the Wallpapers service (wallpaper-set.sh) so this UI and the bash keybind stay in sync.
 Item {
     id: root
 
@@ -20,7 +20,8 @@ Item {
     property bool vertical: false
 
     property string currentLogo: ""    // "", "arch", "rebel", "imperial"
-    readonly property bool applying: logoProc.running
+    readonly property bool applying: Theming.Wallpapers.logoBusy
+    onApplyingChanged: if (!applying) _refresh()
 
     readonly property string _assetsBase: Commons.Paths.config + "/archeotech/assets"
 
@@ -71,20 +72,9 @@ Item {
         if (applying) return
         var toggleOff = (id === "" || id === root.currentLogo)
         root.currentLogo = toggleOff ? "" : id
-        logoProc.command = toggleOff
-            ? [Commons.Paths.wallpaperSet, "--toggle-logo"]
-            : [Commons.Paths.wallpaperSet, "--toggle-logo", id]
-        logoProc.environment = Theming.Wallpapers.fitEnv()
-        logoProc.running = true
-        logoRefreshTimer.restart()
+        Theming.Wallpapers.toggleLogo(toggleOff ? [] : [id])
     }
 
-    Process { id: logoProc; running: false }
-    Timer {
-        id: logoRefreshTimer
-        interval: 250
-        onTriggered: { if (!logoReader.running) logoReader.running = true }
-    }
     Process {
         id: logoReader
         running: false

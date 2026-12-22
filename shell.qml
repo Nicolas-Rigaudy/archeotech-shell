@@ -17,6 +17,7 @@ import "Services/Shell" as ShellServices
 import "Services/Theming" as ThemeServices
 import "Modules/OSD"
 import "Modules/Screensaver"
+import "Modules/Wallpaper"
 import "Modules/OSD/OsdLogic.js" as OsdLogic
 import "Modules/Shell" as Shell
 import "Modules/Settings" as Stg
@@ -271,6 +272,9 @@ ShellRoot {
         function toggle() { ShellServices.ShellState.toggleGlobal("wallpaper") }
         function open()   { ShellServices.ShellState.openGlobal("wallpaper")  }
         function close()  { ShellServices.ShellState.closeAllAcross()         }
+        // Who chooses the wallpaper: mode | fixed | plugin:<id> (docs/WALLPAPER_API.md).
+        function source(id: string): bool { return ThemeServices.Wallpapers.setSource(id) }
+        function status(): string         { return ThemeServices.Wallpapers.status() }
     }
 
     // Keyboard panel tab toggle (kept outside the IpcHandler: every function
@@ -399,6 +403,16 @@ ShellRoot {
             required property var modelData
             screen: modelData
             screenName: modelData.name
+        }
+    }
+
+    // Live wallpaper host (item_146): mapped only while the active wallpaper source
+    // draws a surface.
+    Variants {
+        model: Quickshell.screens
+        delegate: WallpaperSurface {
+            required property var modelData
+            screen: modelData
         }
     }
 

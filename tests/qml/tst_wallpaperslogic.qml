@@ -73,4 +73,39 @@ TestCase {
         compare(JSON.stringify(s.screens), "{}", "span ignores the screens' fits")
         compare(s.anchor, "left")
     }
+
+    // ── Sources (item_146) ──
+    function test_one_active_source() {
+        var usable = id => id === "good"
+        compare(Logic.activeSource("fixed", usable), "fixed")
+        compare(Logic.activeSource("plugin:good", usable), "plugin:good")
+        compare(Logic.activeSource("plugin:gone", usable), "mode", "unusable plugin")
+        compare(Logic.activeSource("plugin:", usable), "mode")
+        compare(Logic.activeSource("banana", usable), "mode")
+        compare(Logic.activeSource(undefined, usable), "mode")
+        compare(Logic.pluginId("plugin:good"), "good")
+        compare(Logic.pluginId("fixed"), "")
+    }
+    function test_active_slot() {
+        compare(Logic.activeSlot("fixed", "light"), "fixed")
+        compare(Logic.activeSlot("mode", "light"), "light")
+        compare(Logic.activeSlot("plugin:good", "dark"), "dark")
+    }
+    function test_clean_path() {
+        compare(Logic.cleanPath("/w/a.png"), "/w/a.png")
+        compare(Logic.cleanPath("file:///w/a%20b.png"), "/w/a b.png")
+        compare(Logic.cleanPath("--toggle-logo"), "", "never an option to the script")
+        compare(Logic.cleanPath("a.png"), "")
+        compare(Logic.cleanPath(undefined), "")
+    }
+    function test_proposal_plan() {
+        var p = { path: "/w/a.png", screens: { "DP-3": "/w/b.png", "eDP-1": "" } }
+        compare(JSON.stringify(Logic.proposalPlan(p, "same", "/now")), '{"main":"/w/a.png","images":{}}')
+        compare(JSON.stringify(Logic.proposalPlan(p, "screens", "/now")),
+                '{"main":"/w/a.png","images":{"DP-3":"/w/b.png"}}')
+        compare(Logic.proposalPlan({ screens: p.screens }, "screens", "/now").main, "/now")
+        compare(Logic.proposalPlan({ screens: p.screens }, "span", "/now"), null, "nothing usable keeps the screen")
+        compare(Logic.proposalPlan({ path: "" }, "same", "/now"), null)
+        compare(Logic.proposalPlan(null, "same", "/now"), null)
+    }
 }

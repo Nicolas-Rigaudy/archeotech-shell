@@ -10,6 +10,9 @@
 //   screens           { "<output>": { light, dark, fit, anchor } }; a missing or
 //                     empty field inherits the all-screens value. Fit and anchor
 //                     apply in both layouts; the images only in "screens".
+//   source            who chooses the image (item_146): "mode" (the light/dark
+//                     slots) | "fixed" (one image for both modes, its slot is
+//                     `fixed`, also per screen) | "plugin:<id>"
 
 var FITS = ["fill", "blur", "edges"]
 var ANCHORS = ["left", "centre", "right"]
@@ -102,4 +105,49 @@ function envConfig(fit, anchor, screens, span) {
         if (f || a) sc[names[i]] = { fit: f, anchor: a }
     }
     return JSON.stringify({ fit: fit, anchor: anchor, screens: sc })
+}
+
+// ── Sources (item_146, docs/WALLPAPER_API.md) ───────────────────────────────
+var BUILTIN_SOURCES = ["mode", "fixed"]
+var PLUGIN_TARGET = "wallpaper-source"
+
+// The module id of a "plugin:<id>" source, "" for a built-in one.
+function pluginId(source) {
+    return typeof source === "string" && source.indexOf("plugin:") === 0 ? source.slice(7) : ""
+}
+
+// The one source that is active: the saved one, or "mode" when it is unknown or
+// its plugin cannot be used (`usable(id)`: missing, disabled, incompatible).
+function activeSource(saved, usable) {
+    if (BUILTIN_SOURCES.indexOf(saved) >= 0) return saved
+    var id = pluginId(saved)
+    return id && usable(id) ? saved : "mode"
+}
+
+// The slot a built-in source reads and a pick fills. Under a plugin it is the
+// mode's: a pick there goes back to the light/dark wallpapers.
+function activeSlot(source, mode) { return source === "fixed" ? "fixed" : mode }
+
+// A proposed path as wallpaper-set.sh takes it; "" for anything but an absolute file.
+function cleanPath(p) {
+    var s = p === undefined || p === null ? "" : String(p)
+    if (s.indexOf("file://") === 0) s = decodeURIComponent(s.slice(7))
+    return s.charAt(0) === "/" ? s : ""
+}
+
+// What a plugin's { path, screens } puts on screen: { main, images }, or null to
+// keep what is there. Images per output count only in the "screens" layout, as
+// for the built-in sources.
+function proposalPlan(proposal, layout, current) {
+    var p = _obj(proposal), path = cleanPath(p.path), images = {}
+    if (layout === "screens") {
+        var all = _obj(p.screens)
+        for (var name in all) {
+            var own = cleanPath(all[name])
+            if (own) images[name] = own
+        }
+    }
+    if (!path && !Object.keys(images).length) return null
+    var main = path || current
+    return main ? { main: main, images: images } : null
 }

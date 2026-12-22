@@ -1,0 +1,12 @@
+{
+  "id": "wallpaper-test",
+  "name": "Test source",
+  "author": "archeotech",
+  "version": "1.0.0",
+  "canLiveIn": ["wallpaper-source"],
+  "entry": "Test.qml",
+  "configSchema": {
+    "dir":  { "type": "string", "label": "Folder", "default": "" },
+    "live": { "type": "bool", "label": "Live surface", "default": false }
+  }
+}
