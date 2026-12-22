@@ -63,6 +63,8 @@ folder appears in the palette immediately.
 | `strip-icon` | `entry` mounts directly as a strip icon (small, self-contained). | ✅ Chunk 2 |
 | `panel-content` | the holder auto-generates an opener (the shared `PanelOpenerWidget` with the `icon` glyph); clicking it toggles a panel whose content is `entry`. | ✅ Chunk 2 |
 | `desktop-widget` | placed free-floating on the desktop layer. | ⏳ Sprint 21 Chunk 3 |
+| `screensaver-source` | `entry` fills every output while the screensaver runs. See [SCREENSAVER_API.md](SCREENSAVER_API.md). | ✅ |
+| `screensaver-card` | `entry` is drawn above the source, or replaces it. | ✅ |
 
 A module may list several. When placed on a strip, `panel-content` wins over
 `strip-icon` (the richer behaviour); on a bar zone, `bar-zone` is used.

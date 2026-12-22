@@ -98,6 +98,7 @@ which hot-reloads when you edit it by hand.
 <summary><b>Extend it</b></summary>
 
 - Write a widget or a panel: [`docs/MODULE_API.md`](docs/MODULE_API.md), [`docs/WIDGET_API.md`](docs/WIDGET_API.md), [`docs/PANEL_API.md`](docs/PANEL_API.md)
+- Write a screensaver source or card: [`docs/SCREENSAVER_API.md`](docs/SCREENSAVER_API.md)
 - Make a theme: [`docs/THEME_SPEC.md`](docs/THEME_SPEC.md)
 - Make a theme pack: [`docs/THEME_PACK.md`](docs/THEME_PACK.md), [`docs/STYLE_API.md`](docs/STYLE_API.md)
 - MangoWC notes: [`docs/MANGOWC-SETUP.md`](docs/MANGOWC-SETUP.md)

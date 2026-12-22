@@ -23,7 +23,8 @@ import "ManifestLogic.js" as Manifest
 // module.json schema — see docs/MODULE_API.md:
 //   { id, name, author, version, canLiveIn[], entry, icon, defaultSize{}, panel{},
 //     configSchema{}, official, verified, minShellVersion, dependencies[] }
-//   canLiveIn ∈ { "bar-zone", "strip-icon", "panel-content", "desktop-widget" }
+//   canLiveIn ∈ { "bar-zone", "strip-icon", "panel-content", "desktop-widget",
+//                 "screensaver-source", "screensaver-card" }
 //   official/verified — trust badges shown in the Plugins pane.
 //   minShellVersion   — dotted-numeric; module is gated off if the shell is older.
 //   dependencies      — other plugin ids and/or system binaries, declared for the
