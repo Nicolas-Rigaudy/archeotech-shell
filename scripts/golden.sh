@@ -81,6 +81,8 @@ render() {  # $1 = scenario spec → $RUN/out/<name>.png
               --set appearance.coverageBlur=on)
   [ -n "$state" ] && args+=(--state "$state")
   [ -n "$set" ] && args+=(--set "$set")
+  # The picker's count and accent swatch are computed in the background: capture them settled.
+  [ "$state" = wallpaper ] && args+=(--exec 'sleep 9')
   "$HERE/shot.sh" "${args[@]}" "$RUN/out/$name.png" >"$RUN/out/$name.log" 2>&1 \
     || echo "render failed: $name (see $RUN/out/$name.log)" >&2
 }
