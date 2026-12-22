@@ -11,6 +11,7 @@ import "../../../Modules/Settings/Widgets"
 PanelWindow {
     id: win
     property string option: "list"
+    property string preview: "beside"
     exclusionMode: ExclusionMode.Ignore
     color: "transparent"
     anchors { top: true; right: true }
@@ -79,7 +80,7 @@ PanelWindow {
             }
         }
     }
-    Component { id: list; PickerList {} }
+    Component { id: list; PickerList { preview: win.preview } }
     Component { id: gallery; PickerGallery {} }
     Component { id: compact; PickerCompact {} }
 }
