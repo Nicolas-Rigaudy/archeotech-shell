@@ -86,7 +86,9 @@ extract_wallpaper_color() {
     # smaller image), otherwise fall back to the original wallpaper. The
     # previous `${thumb:-$img}` was wrong — bash's ${var:-} checks if the
     # variable is empty, not if the file exists, so it always picked thumb.
-    local thumb="$HOME/.cache/wallpaper/thumbs/$(basename "$img").jpg"
+    # A basename failure falls through to the original image, even under set -e.
+    local thumb
+    thumb="$HOME/.cache/wallpaper/thumbs/$(basename "$img").jpg" || true
     local src="$img"
     [ -f "$thumb" ] && src="$thumb"
 
@@ -215,11 +217,6 @@ print(round(w), round(h))
 
     elif [ "$logo_type" = "png" ]; then
         # Colorize greyscale PNG: tint with extracted color, apply opacity
-        local r g b
-        r=$(printf "%d" "0x${color:1:2}")
-        g=$(printf "%d" "0x${color:3:2}")
-        b=$(printf "%d" "0x${color:5:2}")
-
         magick "$logo_src" \
             -resize "${render_px}x${render_px}" \
             -alpha set \
