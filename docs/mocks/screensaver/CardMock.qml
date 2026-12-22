@@ -50,6 +50,14 @@ PanelWindow {
             T { text: run.d.ctx + " % context used"; color: win.c.textSecondary; font.pixelSize: 14 * win.k }
         }
     }
+    // Peach text is too faint on the light card, so the dot carries the colour.
+    component Ask: RowLayout {
+        id: ask
+        property real size: 16
+        spacing: 12 * win.k
+        Rectangle { implicitWidth: 11 * win.k; implicitHeight: implicitWidth; radius: width / 2; color: win.c.peach }
+        T { text: "1 question for you"; font.pixelSize: ask.size; font.weight: Font.DemiBold }
+    }
     component Head: RowLayout {
         spacing: 12 * win.k
         Rectangle {
@@ -87,10 +95,10 @@ PanelWindow {
                     T { visible: !win.band; text: "3 of 3 busy"; color: win.c.textSecondary; font.pixelSize: 15 * win.k }
                 }
                 T { visible: win.band; text: "3 of 3 busy"; color: win.c.textSecondary; font.pixelSize: 15 }
-                T { visible: win.band; text: "1 question for you"; color: win.c.peach; font.pixelSize: 15 }
+                Ask { visible: win.band; size: 15 }
             }
             Repeater { model: win.runs; Run { required property var modelData; d: modelData; Layout.fillWidth: true; Layout.preferredWidth: 1 } }
-            T { visible: !win.band; text: "1 question for you"; color: win.c.peach; font.pixelSize: 16 * win.k }
+            Ask { visible: !win.band; size: 16 * win.k }
         }
     }
 }

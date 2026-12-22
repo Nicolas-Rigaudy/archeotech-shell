@@ -49,7 +49,7 @@ void main() {
     float h = hash(g);
     float tw = 0.65 + 0.35 * sin(t * 0.5 + h * 80.0);
     float star = step(0.982, h) * smoothstep(0.16, 0.02, length(q)) * tw * (1.0 - uv.y) * step(uv.y, r1);
-    col = mix(col, c3.rgb, star * (light > 0.5 ? 0.35 : 0.75));
+    col = mix(col, c3.rgb, star * (light > 0.5 ? 0.0 : 0.75));
 
     float a = curtain(p, 0.66, 0.16, 0.30, 1.7);
     float b = curtain(p, 0.55, 0.20, 0.24, 6.3);
