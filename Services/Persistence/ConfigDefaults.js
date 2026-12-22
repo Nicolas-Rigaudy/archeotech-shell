@@ -29,6 +29,11 @@ var DEFAULTS = {
     "input.disableWhileTyping":       true,
     "input.pointerSpeed":             0,
     "nightLight.temperature":         4000,
+    "screensaver.source":             "",        // module id; "" = plain black
+    "screensaver.card":               "screensaver-clock",
+    "screensaver.cardMode":           "overlay", // overlay | takeover | off
+    "screensaver.cardPlacement":      "center",  // ScreensaverLogic.PLACEMENTS (overlay only)
+    "screensaver.options":            {},        // { module id: { configSchema key: value } }
     "storage.warnPct":                15,        // item_181: % of / free at which the bar widget warns (disk-alert.sh's default)
     "storage.critPct":                8,         // item_181: % free that is critical
     "wallpaper.light":                "",        // item_140: "" = keep what is on screen

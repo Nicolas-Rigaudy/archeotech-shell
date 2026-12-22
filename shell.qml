@@ -16,6 +16,7 @@ import "Services/Persistence" as Persistence
 import "Services/Shell" as ShellServices
 import "Services/Theming" as ThemeServices
 import "Modules/OSD"
+import "Modules/Screensaver"
 import "Modules/OSD/OsdLogic.js" as OsdLogic
 import "Modules/Shell" as Shell
 import "Modules/Settings" as Stg
@@ -246,6 +247,16 @@ ShellRoot {
         function openAuto() { ShellServices.ShellState.openGlobal("dashboard")  }
     }
 
+    // Screensaver engine (docs/SCREENSAVER_API.md). preview shows one source without
+    // saving it; false = no such source. status returns JSON.
+    IpcHandler {
+        target: "screensaver"
+        function start()                       { ShellServices.Screensaver.start() }
+        function stop()                        { ShellServices.Screensaver.stop()  }
+        function preview(source: string): bool { return ShellServices.Screensaver.preview(source) }
+        function status(): string              { return ShellServices.Screensaver.status() }
+    }
+
     // Manual force-hide of the sides (bar/strips) — on top of the automatic
     // hide-in-fullscreen. Toggle via Super+Shift+H (item_015).
     IpcHandler {
@@ -388,6 +399,16 @@ ShellRoot {
             required property var modelData
             screen: modelData
             screenName: modelData.name
+        }
+    }
+
+    // Screensaver host (item_162): one fullscreen surface per screen, mapped only
+    // while the screensaver runs.
+    Variants {
+        model: Quickshell.screens
+        delegate: ScreensaverSurface {
+            required property var modelData
+            screen: modelData
         }
     }
 

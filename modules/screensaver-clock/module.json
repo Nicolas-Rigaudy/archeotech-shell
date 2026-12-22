@@ -1,0 +1,14 @@
+{
+  "id": "screensaver-clock",
+  "name": "Screensaver clock",
+  "author": "archeotech",
+  "version": "1.0.0",
+  "canLiveIn": [
+    "screensaver-card"
+  ],
+  "entry": "Clock.qml",
+  "icon": "󰥔",
+  "configSchema": {},
+  "official": true,
+  "description": "Plain time and date card, the example for screensaver cards"
+}
