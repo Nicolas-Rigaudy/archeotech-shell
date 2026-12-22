@@ -248,9 +248,42 @@ Item {
                     readonly property string sel: !Theming.Wallpapers.span && outputs.some(o => o.name === chosen) ? chosen : ""
                     // The output the slots and picker target (per-screen layout only).
                     readonly property string target: Theming.Wallpapers.perScreen ? sel : ""
+                    readonly property bool manySources: Theming.Wallpapers.sources.length > 3
+                    readonly property string sourceHint:
+                        Theming.Wallpapers.pluginId ? "A plugin chooses it. Picking a wallpaper goes back to Light and dark"
+                        : Theming.Wallpapers.source === "fixed" ? "The same wallpaper in light and dark mode"
+                        : "One wallpaper for light mode, one for dark"
                     readonly property var _selOut: outputs.find(o => o.name === sel) || null
                     readonly property string fit: Theming.Wallpapers.fitOf(sel)
 
+                    Item { implicitHeight: Commons.Appearance.spacing.s2; Layout.fillWidth: true }
+                    // Who chooses the wallpaper (item_146); plugins add theirs.
+                    ButtonGroupRow {
+                        visible: !wallScreens.manySources
+                        label: "Wallpaper source"
+                        configKey: "wallpaper.source"
+                        searchKey: wallScreens.manySources ? "" : configKey
+                        autoReset: false
+                        description: wallScreens.sourceHint
+                        options: Theming.Wallpapers.sources
+                        currentValue: Theming.Wallpapers.source
+                        onSelected: v => Theming.Wallpapers.setSource(v)
+                        onReset: Theming.Wallpapers.setSource("mode")
+                    }
+                    DropdownRow {
+                        visible: wallScreens.manySources
+                        label: "Wallpaper source"
+                        configKey: "wallpaper.source"
+                        searchKey: wallScreens.manySources ? configKey : ""
+                        autoReset: false
+                        description: wallScreens.sourceHint
+                        options: Theming.Wallpapers.sources
+                        currentValue: Theming.Wallpapers.source
+                        onSelected: v => Theming.Wallpapers.setSource(v)
+                        onReset: Theming.Wallpapers.setSource("mode")
+                    }
+                    Item { implicitHeight: Commons.Appearance.spacing.s2; Layout.fillWidth: true }
+                    Divider {}
                     Item { implicitHeight: Commons.Appearance.spacing.s2; Layout.fillWidth: true }
                     ButtonGroupRow {
                         label: "Wallpaper on"
@@ -350,6 +383,7 @@ Item {
                 // per-screen layout they are the selected screen's.
                 SettingsCard {
                     id: wallModes
+                    visible: Theming.Wallpapers.source === "mode"
                     SearchTarget { key: "wallpaper.modes"; target: wallModes }
                     Item { implicitHeight: Commons.Appearance.spacing.s2; Layout.fillWidth: true }
                     Text {
@@ -379,7 +413,7 @@ Item {
                     Layout.preferredHeight: 200
                     embedded: true
                     carouselHeight: 200
-                    slot: wallSlots.selected
+                    slot: Theming.Wallpapers.source === "mode" ? wallSlots.selected : ""
                     screen: wallScreens.target
                 }
 
