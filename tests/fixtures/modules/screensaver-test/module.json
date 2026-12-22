@@ -1,0 +1,9 @@
+{
+  "id": "screensaver-test",
+  "name": "Screensaver test source",
+  "author": "archeotech",
+  "version": "1.0.0",
+  "canLiveIn": ["screensaver-source"],
+  "entry": "Test.qml",
+  "configSchema": { "label": { "type": "string", "label": "Label", "default": "SOURCE" } }
+}
