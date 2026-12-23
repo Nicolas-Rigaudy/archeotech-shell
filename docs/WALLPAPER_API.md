@@ -47,7 +47,7 @@ changes:
 | `mode` | string | `light` or `dark`. |
 | `outputs` | var | `[{ name, width, height }]`, logical size. |
 | `layout` | string | `same`, `screens` or `span`. |
-| `wallpapers` | var | Paths from the catalogue that suit the mode. |
+| `wallpapers` | var | The user's own and the active pack's catalogue paths that suit the mode. |
 | `animate` | bool | `false` under reduced motion or with animations off. |
 
 The entry proposes with these. All are optional, and a change is applied after 0.8 s:
@@ -59,7 +59,9 @@ The entry proposes with these. All are optional, and a change is applied after 0
 | `surface` | Component | Live wallpaper, one instance per output, above the image. It gets `screenName` if its root declares it, and no input. |
 
 A source with a `surface` should still set `path`: the lock screen and the wallpaper accent
-use the image. A proposed file that does not exist is ignored.
+use the image. A proposed file that does not exist is ignored, and is not looked for again
+until the proposal changes: write the file first, then propose it. New content at the same
+path is not noticed either, so use a new name.
 
 ```qml
 import QtQuick

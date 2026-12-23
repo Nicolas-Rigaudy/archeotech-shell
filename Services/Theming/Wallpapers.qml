@@ -232,13 +232,24 @@ QtObject {
         }
     }
     on_PluginValuesChanged: _inject()
+    // Any config write rebuilds these values: set only the ones that differ, or a
+    // plugin would see its catalogue or options change on every unrelated setting.
+    property var _injected: ({})
     function _inject() {
         const it = _plugin.item
-        if (it) for (const k in root._pluginValues) if (k in it) it[k] = root._pluginValues[k]
+        if (!it) return
+        for (const k in root._pluginValues) {
+            if (!(k in it)) continue
+            const v = root._pluginValues[k]
+            const sig = k === "appearance" ? k : JSON.stringify(v)   // a live object, set once
+            if (root._injected[k] === sig) continue
+            root._injected[k] = sig
+            it[k] = v
+        }
     }
     property Loader _plugin: Loader {
         source: root.pluginId ? ShellServices.ModuleRegistry.entryUrl(root.pluginId) : ""
-        onLoaded: root._inject()
+        onLoaded: { root._injected = {}; root._inject() }
         onStatusChanged: if (status === Loader.Error)
             console.warn("[Wallpapers] failed to load source", root.pluginId)
     }

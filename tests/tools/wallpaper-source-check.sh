@@ -7,7 +7,7 @@
 # --burst only widens the time shot.sh allows the session.)
 # Switches between the sources and checks what reached the screen each time, and
 # that a source that is not active never applies. Prints PASS/FAIL lines to
-# <out dir>/check.log. Takes about 40 s.
+# <out dir>/check.log. Takes about 45 s.
 # It writes to $HOME's config and sets the wallpaper: never outside a nested session.
 case "$HOME" in */archeotech-shot.*) ;; *) echo "refused: run this through scripts/shot.sh --exec (see the header)" >&2; exit 2 ;; esac
 [ -n "$QSPID" ] && [ -n "$1" ] || { echo "refused: needs QSPID and an output directory" >&2; exit 2; }
@@ -81,6 +81,11 @@ becomes "back to one image" "" second
 options "$W" true
 becomes "live surface on every output" 2 layers
 sleep 0.5; grim "$OUT/live.png"
+# awww mapping after the surface (login race, daemon restart) must not cover it.
+awww kill >/dev/null 2>&1; sleep 0.5; (awww-daemon >/dev/null 2>&1 &); sleep 1
+awww img -t none "$W/plugin-$MODE.png" >/dev/null 2>&1; sleep 0.5; grim -o HEADLESS-1 "$OUT/live-restart.png"
+check "live surface stays above a restarted awww" \
+  "$(magick "$OUT/live-restart.png" -gravity West -crop 1x1+100+20 +repage -format '%[hex:p{0,0}]' info:)" D020D0
 
 check "fixed accepted"               "$(ipc source fixed)" true; quiet
 check "fixed keeps what is on screen" "$(shown)" "plugin-$MODE.png"

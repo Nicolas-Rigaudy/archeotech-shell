@@ -131,7 +131,10 @@ function activeSlot(source, mode) { return source === "fixed" ? "fixed" : mode }
 // A proposed path as wallpaper-set.sh takes it; "" for anything but an absolute file.
 function cleanPath(p) {
     var s = p === undefined || p === null ? "" : String(p)
-    if (s.indexOf("file://") === 0) s = decodeURIComponent(s.slice(7))
+    if (s.indexOf("file://") === 0) {
+        s = s.slice(7)
+        try { s = decodeURIComponent(s) } catch (e) {}   // a bare % in the name: not encoded
+    }
     return s.charAt(0) === "/" ? s : ""
 }
 

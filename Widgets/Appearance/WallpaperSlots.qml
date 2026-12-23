@@ -9,7 +9,8 @@ import "../../Services/Theming" as Theming
 // Per-mode wallpaper slots (item_140): a Light and a Dark card showing the
 // wallpaper each mode uses. The selected card is the one the wallpaper carousel
 // below fills (bind its `slot` to `selected`); the current mode's card is marked
-// "Now", and only a pick for that card is applied straight away.
+// "Now", and only a pick for that card is applied straight away. Under the fixed
+// source (item_146) there is one card, the image both modes show.
 RowLayout {
     id: root
     spacing: Commons.Appearance.spacing.s3
@@ -20,9 +21,10 @@ RowLayout {
     // Output whose own slots these are (item_148, per-screen layout); "" = all
     // screens. An unset slot of an output shows the all-screens wallpaper.
     property string screen: ""
-    readonly property string selected: chosenSlot || Theming.Wallpapers.mode
+    readonly property bool _fixed: Theming.Wallpapers.source === "fixed"
+    readonly property string selected: _fixed ? "fixed" : chosenSlot || Theming.Wallpapers.mode
 
-    readonly property var _slots: [
+    readonly property var _slots: _fixed ? [{ id: "fixed", label: "Fixed", glyph: "󰐃" }] : [
         { id: "light", label: "Light", glyph: "󰖙" },
         { id: "dark",  label: "Dark",  glyph: "󰖔" }
     ]
@@ -40,7 +42,7 @@ RowLayout {
             id: slot
             required property var modelData
             readonly property bool _selected: root.selected === slot.modelData.id
-            readonly property bool _now: Theming.Wallpapers.mode === slot.modelData.id
+            readonly property bool _now: Theming.Wallpapers.activeSlot === slot.modelData.id
             // An empty slot of the current mode shows what is on screen (it keeps it).
             readonly property string _path: Theming.Wallpapers.markedPath(slot.modelData.id, root.screen)
             readonly property bool _unset: Theming.Wallpapers.slotPath(slot.modelData.id, root.screen) === ""

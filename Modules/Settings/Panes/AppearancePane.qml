@@ -380,17 +380,20 @@ Item {
 
                 // Per-mode wallpapers (item_140): each mode remembers its own; the
                 // selected card is the one the carousel below sets. In the
-                // per-screen layout they are the selected screen's.
+                // per-screen layout they are the selected screen's. The fixed
+                // source has one card; under a plugin there is none to fill.
                 SettingsCard {
                     id: wallModes
-                    visible: Theming.Wallpapers.source === "mode"
+                    visible: Theming.Wallpapers.pluginId === ""
                     SearchTarget { key: "wallpaper.modes"; target: wallModes }
                     Item { implicitHeight: Commons.Appearance.spacing.s2; Layout.fillWidth: true }
                     Text {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         text: wallScreens.target
-                            ? "Wallpapers of " + wallScreens.target + ", one per mode. An unset card shows the all-screens wallpaper."
+                            ? (Theming.Wallpapers.source === "fixed" ? "Wallpaper of " + wallScreens.target + ", in both modes."
+                                : "Wallpapers of " + wallScreens.target + ", one per mode.") + " An unset card shows the all-screens wallpaper."
+                            : Theming.Wallpapers.source === "fixed" ? "Both modes show this wallpaper. Pick another below."
                             : "Each mode keeps its own wallpaper and switches with the theme. Pick a card, then a wallpaper."
                         color: Commons.Appearance.colors.textMuted
                         font.pixelSize: Commons.Appearance.font.sizeSm
@@ -413,7 +416,7 @@ Item {
                     Layout.preferredHeight: 200
                     embedded: true
                     carouselHeight: 200
-                    slot: Theming.Wallpapers.source === "mode" ? wallSlots.selected : ""
+                    slot: Theming.Wallpapers.pluginId ? "" : wallSlots.selected
                     screen: wallScreens.target
                 }
 

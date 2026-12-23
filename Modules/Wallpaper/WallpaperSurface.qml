@@ -5,8 +5,9 @@ import Quickshell.Wayland
 import "../../Services/Theming" as Theming
 
 // Live wallpaper host (item_146), one per output (shell.qml Variants). Draws the
-// `surface` of the active wallpaper source on the background layer, above the
-// image. Takes no input; the window exists only while there is a surface.
+// `surface` of the active wallpaper source on the bottom layer: on the background
+// one, awww's own surface covers it whenever the daemon starts or maps later.
+// Takes no input; the window exists only while there is a surface.
 PanelWindow {
     id: win
 
@@ -14,7 +15,7 @@ PanelWindow {
 
     visible: Theming.Wallpapers.surface !== null
     exclusionMode: ExclusionMode.Ignore
-    WlrLayershell.layer: WlrLayer.Background
+    WlrLayershell.layer: WlrLayer.Bottom
     WlrLayershell.namespace: "quickshell:wallpaper"
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
     anchors { top: true; bottom: true; left: true; right: true }

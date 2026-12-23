@@ -94,6 +94,7 @@ TestCase {
     function test_clean_path() {
         compare(Logic.cleanPath("/w/a.png"), "/w/a.png")
         compare(Logic.cleanPath("file:///w/a%20b.png"), "/w/a b.png")
+        compare(Logic.cleanPath("file:///w/100%.png"), "/w/100%.png", "not encoded")
         compare(Logic.cleanPath("--toggle-logo"), "", "never an option to the script")
         compare(Logic.cleanPath("a.png"), "")
         compare(Logic.cleanPath(undefined), "")
