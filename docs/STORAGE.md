@@ -74,10 +74,34 @@ scan; it shows in the result's `errors`.
 | `detail` | no | Second line of the row (default: the path) |
 | `detail_command` | no | Shell command whose output replaces `detail` (e.g. a snapshot count) |
 | `size` | no | `"none"`: do not size it (shown without a size, unticked by default) |
+| `files_command` | no | Shell command that lists the files the cleanup would delete (absolute paths, separated by NUL or newlines). The size is then theirs, not the whole folder's. If it fails, the folder's size is shown as "up to" |
+| `keep_bytes` | no | Bytes the command leaves in place (524288000 for `--vacuum-size=500M`). The size is what exceeds it |
 | `upto` | no | `true`: the size is an upper bound (the command keeps part of it) |
 | `checked` | no | Override the default tick (a safe row is ticked when it has a size above 0) |
 | `children` | no | Size each folder inside `path` instead (`remove` and `trash` only): `{"min_bytes": N, "max": 8, "group": true, "exclude": [paths]}`. `group: false` gives one row per folder. `path` must be `~/.cache`, `~/.local/state` (or inside them) or a folder inside `~/.local/share` |
 | `disabled` | no | `true`: hide this id |
+
+### What a size means
+
+`bytes` is the disk space the cleanup gives back, not the size of the files:
+
+- Extents are read with FIEMAP (no root). It reports compressed btrfs extents at
+  their unpacked length, so a sample of them is packed again with zstd:1 and the
+  ratio applied; the row says `~`.
+- Very small files that btrfs stores in its metadata count for nothing: deleting
+  them does not raise the free space shown.
+- Data that a snapshot, a reflink copy or a hard link outside the cleaned folder
+  still uses is not counted. It is reported as `held`, and the row says what holds
+  it: "snapshots" when snapper covers that subvolume, else "other files".
+  Data shared only between files of the cleaned folder counts as freed, except where
+  snapper runs.
+- A folder that cannot be sized in time shows no size, never a partial one.
+- Where FIEMAP is missing (tmpfs) or a file cannot be read, its allocated blocks
+  count instead.
+- A cleanup that has nothing to delete shows 0 B and starts unticked.
+
+After a run, the filesystem is synced before the free space is read again: btrfs
+gives deleted space back only at its next commit.
 
 ### Safety rules
 
@@ -142,7 +166,8 @@ Rescan in the panel to see them; no shell change or reload is needed.
 { "version": 1, "generated": "2026-11-24T10:00:00", "elapsed": 4.3, "partial": false,
   "root": { … },
   "entries": [ { "id", "source", "label", "detail", "cost", "tier", "action", "root",
-                 "bytes" (null = unknown), "approx", "upto", "paths", "commands",
+                 "bytes" (null = unknown), "approx", "upto", "held", "held_by",
+                 "paths", "commands",
                  "checked", "user" } ],
   "rejected": [ { "id", "path", "reason" } ],
   "errors": [ "…" ],

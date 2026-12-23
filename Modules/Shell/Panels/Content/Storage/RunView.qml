@@ -34,6 +34,7 @@ ColumnLayout {
     readonly property var _cmdRows: plan.filter(e => (e.commands || []).length)
     readonly property real _bytes: Logic.sumBytes(_cmdRows)
     readonly property bool _approx: _cmdRows.some(e => e.approx || e.upto)
+    readonly property bool _upto: _cmdRows.some(e => e.upto)
     readonly property int _rootCount: _cmdRows.filter(e => e.root).length
     readonly property bool _trashed: plan.some(e => e.action === "trash")
     readonly property bool _emptiesTrash: plan.some(e => e.id === "trash")
@@ -66,7 +67,7 @@ ColumnLayout {
         Text {
             Layout.fillWidth: true
             text: view.mode === "confirm"
-                    ? (view._bytes > 0 ? "Free " + (view._approx ? "~ " : "") + Logic.formatBytes(view._bytes) + "?" : "Run these cleanups?")
+                    ? (view._bytes > 0 ? "Free " + Logic.sizeText(view._bytes, view._approx, view._upto) + "?" : "Run these cleanups?")
                 : view.mode === "running" ? "Freeing space…"
                 : !view._result ? "Freeing space…"
                 : "Freed " + Logic.formatBytes(view._result.freed || 0)
@@ -82,7 +83,7 @@ ColumnLayout {
                 if (view.mode === "result" && view._result && view._result.before && view._result.after)
                     return Logic.formatBytes(view._result.before.free) + " free  →  " + Logic.formatBytes(view._result.after.free) + " free"
                 if (view.mode === "confirm" && view._bytes > 0)
-                    return Logic.formatBytes(view.store.free) + " free  →  " + Logic.formatBytes(view.store.free + view._bytes) + " free"
+                    return Logic.formatBytes(view.store.free) + " free  →  " + Logic.sizeText(view.store.free + view._bytes, view._approx, view._upto) + " free"
                 return ""
             }
             color: Commons.Appearance.colors.subtext1
@@ -303,7 +304,7 @@ ColumnLayout {
         Prim.GlassButton {
             visible: view._offerTrash
             text: "Empty Trash now" + (view._trashEntry && typeof view._trashEntry.bytes === "number"
-                                       ? "  (" + Logic.formatBytes(view._trashEntry.bytes) + ")" : "")
+                                       ? "  (" + Logic.sumText([view._trashEntry]) + ")" : "")
             enabled: !view.store.scanning
             onClicked: view.emptyTrash()
         }

@@ -9,6 +9,8 @@ import io
 import json
 import os
 import pathlib
+import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -351,6 +353,137 @@ class Partial(TempHome):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DiskSize(TempHome):
+    """bytes is what the delete gives back, not the size of the files."""
+
+    def total(self, *ext, ratio=None):
+        rows = [(phys, n, flags, kept, ("f", 0)) for phys, n, flags, kept in ext]
+        return ss.sum_extents(rows, ratio or (lambda places: self.fail("nothing is compressed")))
+
+    def test_sum_extents_plain_shared_and_repeated(self):
+        self.assertEqual(self.total((0, 10 * MB, 0, False), (50 * MB, 4 * MB, ss.FE_SHARED, False)),
+                         (10 * MB, 4 * MB, False), "a shared extent stays in use")
+        self.assertEqual(self.total((0, MB, 0, False), (0, MB, 0, False)), (MB, 0, False),
+                         "an extent two files use counts once")
+        two = [(0, MB, ss.FE_SHARED, False, ("a", 0)), (0, MB, ss.FE_SHARED, False, ("b", 0))]
+        self.assertEqual(ss.sum_extents(two), (MB, 0, True), "both copies are in the set")
+        self.assertEqual(ss.sum_extents(two, snapshots=True), (0, MB, False), "a snapshot may have it too")
+        self.assertEqual(self.total((0, MB, 0, True)), (0, MB, False), "a file linked elsewhere")
+        self.assertEqual(self.total((0, 300, ss.FE_INLINE, False), (0, 200, ss.FE_NO_PLACE, False)),
+                         (200, 0, False), "inline data uses no data block")
+        self.assertEqual(self.total(), (0, 0, False))
+
+    def test_sum_extents_compressed(self):
+        z = ss.FE_ENCODED
+        ext = [(0, 8 * MB, z, False), (9 * MB, 4 * MB, z | ss.FE_SHARED, False), (20 * MB, MB, 0, False)]
+        self.assertEqual(self.total(*ext, ratio=lambda places: 0.25), (3 * MB, MB, True))
+        self.assertEqual(self.total(*ext, ratio=lambda places: None), (9 * MB, 4 * MB, True),
+                         "no sample could be read: the unpacked size")
+
+    def test_packed_ratio_repacks_a_sample(self):
+        blob(self.h("random"), MB)
+        pathlib.Path(self.h("text")).write_bytes(b"archeotech " * (MB // 11 + 1))
+        chunk = 128 * 1024
+        self.assertEqual(ss.packed_ratio([(self.h("random"), 0, chunk)]), 1, "never more than unpacked")
+        self.assertEqual(ss.packed_ratio([(self.h("text"), 0, chunk)]), 4096 / chunk, "whole 4K blocks")
+        self.assertIsNone(ss.packed_ratio([(self.h("gone"), 0, chunk)]))
+
+    def test_hard_link_outside_the_set_is_held(self):
+        blob(self.h("c/a"), 2 * MB)
+        blob(self.h("c/b"), MB)
+        os.link(self.h("c/a"), self.h("keep"))
+        os.link(self.h("c/b"), self.h("c/b2"))
+        freed, held, _ = ss.disk_size([self.h("c")], ss.Clock(20))
+        self.assertAlmostEqual(freed, MB, delta=MB // 8)
+        self.assertAlmostEqual(held, 2 * MB, delta=MB // 8)
+
+    def test_sparse_file_counts_its_blocks(self):
+        os.makedirs(self.h("c"))
+        with open(self.h("c/sparse"), "wb") as f:
+            f.truncate(50 * MB)
+        self.assertLess(ss.disk_size([self.h("c")], ss.Clock(20))[0], MB)
+
+    def test_missing_or_late(self):
+        self.assertIsNone(ss.disk_size([self.h("nope")], ss.Clock(20))[0])
+        self.assertIsNone(ss.disk_size([self.home], ss.Clock(0))[0])
+
+    def test_btrfs_reflink_and_compression(self):
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            a, b, z = (os.path.join(d, n) for n in ("a", "b", "z"))
+            fstype = subprocess.run(["stat", "-f", "-c", "%T", d], capture_output=True, text=True).stdout.strip()
+            if fstype != "btrfs":
+                self.skipTest("needs btrfs, /var/tmp is " + fstype)
+            blob(a, 4 * MB)
+            subprocess.run(["cp", "--reflink=always", a, b], check=True)
+            open(z, "w").close()
+            subprocess.run(["chattr", "+c", z], check=True)
+            pathlib.Path(z).write_bytes(b"archeotech " * (8 * MB // 11))
+            for p in (a, z):
+                fd = os.open(p, os.O_RDONLY)
+                os.fsync(fd)
+                os.close(fd)
+            freed, held, _ = ss.disk_size([a], ss.Clock(20))
+            self.assertEqual((freed, held), (0, 4 * MB), "its copy keeps the data")
+            with mock.patch.object(ss, "_snapshot_devs", set()):
+                self.assertEqual(ss.disk_size([a, b], ss.Clock(20))[:2], (4 * MB, 0), "both copies go")
+            freed, _, approx = ss.disk_size([z], ss.Clock(20))
+            self.assertLess(freed, MB, "8 MB of repeated text packs to almost nothing")
+            self.assertTrue(approx)
+
+    def entry(self, **kw):
+        s = dict({"id": "x", "label": "X", "path": self.h(".pkgs"), "tier": "safe", "action": "command",
+                  "command": "true"}, **kw)
+        self.assertIsNone(ss.check_source(s))
+        _, d = self.scan("--sources", self.sources([s]))
+        return d["entries"][0]
+
+    def test_files_command_sizes_only_what_goes(self):
+        blob(self.h(".pkgs/new"), 4 * MB)
+        blob(self.h(".pkgs/old one"), MB)
+        e = self.entry(files_command="printf '%s\\0' \"$HOME/.pkgs/old one\"")
+        self.assertAlmostEqual(e["bytes"], MB, delta=MB // 8)
+        self.assertFalse(e["upto"])
+        e = self.entry(files_command="true")
+        self.assertEqual((e["bytes"], e["checked"]), (0, False), "nothing to delete: 0 and not ticked")
+        e = self.entry(files_command="false")
+        self.assertGreaterEqual(e["bytes"], 5 * MB)
+        self.assertTrue(e["upto"], "the list failed: the folder is only a ceiling")
+
+    def test_shipped_pacman_list_command_prints_the_files(self):
+        """paccache -q hides the list in a dry run, which read as "nothing to delete"."""
+        with open(_p.parent / "storage-sources.json") as f:
+            cmd = next(s for s in json.load(f)["sources"] if s["id"] == "pacman")["files_command"]
+        if not shutil.which("paccache"):
+            self.assertNotIn("q", "".join(re.findall(r" -(\w+)", cmd)))
+            self.skipTest("needs paccache")
+        cache = self.h("pkg")
+        os.makedirs(cache)
+        for v in "1234":
+            r = self.h("r")
+            os.makedirs(r, exist_ok=True)
+            pathlib.Path(r, ".PKGINFO").write_text("pkgname = zz-test\npkgver = %s-1\narch = any\n" % v)
+            subprocess.run(["tar", "-cf", os.path.join(cache, "zz-test-%s-1-any.pkg.tar" % v), "-C", r, ".PKGINFO"],
+                           check=True)
+        got = ss.files_from(cmd.split("&&")[0].strip() + " -c '%s'" % cache, ss.Clock(20))
+        self.assertEqual([os.path.basename(p) for p in got], ["zz-test-1-1-any.pkg.tar", "zz-test-2-1-any.pkg.tar"])
+
+    def test_keep_bytes(self):
+        blob(self.h(".pkgs/log"), 4 * MB)
+        self.assertAlmostEqual(self.entry(keep_bytes=MB, upto=True)["bytes"], 3 * MB, delta=MB // 8)
+        e = self.entry(keep_bytes=9 * MB, upto=True)
+        self.assertEqual((e["bytes"], e["upto"], e["checked"]), (0, False, False))
+        self.assertIn("keep_bytes", ss.check_source({"id": "x", "label": "X", "path": "~/x", "tier": "safe",
+                                                     "action": "remove", "keep_bytes": "500M"}))
+
+    def test_held_by_names_snapshots(self):
+        blob(self.h("c/a"), MB)
+        dev = os.stat(self.home).st_dev
+        with mock.patch.object(ss, "_snapshot_devs", {dev}):
+            self.assertEqual(ss.held_by([self.h("c")]), "snapshots")
+        with mock.patch.object(ss, "_snapshot_devs", set()):
+            self.assertEqual(ss.held_by([self.h("c")]), "other files")
 
 
 class Run(TempHome):

@@ -9,8 +9,8 @@
       "tier": "safe",
       "action": "command",
       "command": "paccache -rk2 && paccache -ruk0",
+      "files_command": "paccache -dvvzk2 && paccache -dvvzuk0",
       "root": true,
-      "upto": true,
       "cost": "Keeps the 2 newest versions of each package; older ones download again to downgrade"
     },
     {
@@ -37,6 +37,7 @@
       "tier": "safe",
       "action": "command",
       "command": "journalctl --vacuum-size=500M",
+      "keep_bytes": 524288000,
       "root": true,
       "upto": true,
       "cost": "Keeps the newest 500 MB of system logs"

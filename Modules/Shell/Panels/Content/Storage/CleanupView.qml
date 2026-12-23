@@ -32,7 +32,7 @@ RowLayout {
     readonly property var _pick: Logic.selection(_all, sel)
     readonly property int _rootCount: _all.filter(e => sel[e.id] && e.root && e.action !== "open").length
     readonly property bool _busy: store.scanning || store.running
-    readonly property string _total: (_pick.approx ? "~ " : "") + Logic.formatBytes(_pick.bytes)
+    readonly property string _total: Logic.sizeText(_pick.bytes, _pick.approx, _pick.upto)
 
     spacing: Commons.Appearance.spacing.s4
 
@@ -41,7 +41,7 @@ RowLayout {
         if (g.tier === "review") return "to the Trash"
         var all = view._all.filter(e => e.tier === g.tier)
         var on = all.filter(e => view.sel[e.id])
-        return on.length + " of " + all.length + "  ·  " + Logic.formatBytes(Logic.sumBytes(on))
+        return on.length + " of " + all.length + "  ·  " + Logic.sumText(on)
     }
 
     // ── The list ───────────────────────────────────────────────────────────
@@ -151,6 +151,8 @@ RowLayout {
             Layout.fillWidth: true
             Layout.topMargin: Commons.Appearance.spacing.s2
             freeing: view._pick.bytes
+            approx: view._pick.approx
+            upto: view._pick.upto
         }
         Prim.Divider { Layout.fillWidth: true; Layout.topMargin: Commons.Appearance.spacing.s2; Layout.bottomMargin: Commons.Appearance.spacing.s2 }
         SW.SectionLabel { text: "WILL RUN" }

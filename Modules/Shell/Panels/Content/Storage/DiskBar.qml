@@ -12,6 +12,8 @@ import "Glyph.js" as G
 ColumnLayout {
     id: bar
     property real freeing: 0          // bytes the current selection frees
+    property bool approx: false       // …an estimate
+    property bool upto: false         // …a ceiling
 
     readonly property var store: SysSvc.Storage
     readonly property real _size: store.size > 0 ? store.size : 1
@@ -73,8 +75,8 @@ ColumnLayout {
     Text {
         Layout.fillWidth: true
         visible: bar.freeing > 0
-        text: "Selected frees <b>" + Logic.formatBytes(bar.freeing) + "</b>  →  "
-              + Logic.formatBytes(bar.store.free + bar.freeing) + " free"
+        text: "Selected frees <b>" + Logic.sizeText(bar.freeing, bar.approx, bar.upto) + "</b>  →  "
+              + Logic.sizeText(bar.store.free + bar.freeing, bar.approx, bar.upto) + " free"
         textFormat: Text.StyledText
         color: Commons.Appearance.colors.textSecondary
         font.family: Commons.Appearance.font.family

@@ -83,12 +83,13 @@ function defaultSelection(entries) {
     return sel
 }
 
-// What a selection frees: { count, bytes, approx, unknown, root, user }.
-// approx = some sizes are estimates ("up to"), unknown = some have no size.
+// What a selection frees: { count, bytes, approx, upto, unknown, root, user }.
+// approx = some sizes are estimates, upto = some are ceilings (the command keeps
+// part), unknown = some have no size.
 // Root commands are listed apart: the panel runs them under one pkexec prompt.
 // Open-only entries never run anything and do not count.
 function selection(entries, sel) {
-    var r = { count: 0, bytes: 0, approx: false, unknown: 0, root: [], user: [] }
+    var r = { count: 0, bytes: 0, approx: false, upto: false, unknown: 0, root: [], user: [] }
     for (var i = 0; i < (entries || []).length; i++) {
         var e = entries[i]
         if (!sel || !sel[e.id] || e.action === "open") continue
@@ -96,10 +97,29 @@ function selection(entries, sel) {
         if (typeof e.bytes === "number") r.bytes += e.bytes
         else r.unknown++
         if (e.approx || e.upto) r.approx = true
+        if (e.upto) r.upto = true
         var cmds = e.commands || []
         for (var j = 0; j < cmds.length; j++) (e.root ? r.root : r.user).push(cmds[j])
     }
     return r
+}
+
+// "up to 3.2 GB" when part may stay, "~ 3.2 GB" for an estimate, else the size.
+function sizeText(bytes, approx, upto) {
+    return (upto ? "up to " : approx ? "~ " : "") + formatBytes(bytes)
+}
+
+// The same for the sum of several entries.
+function sumText(list) {
+    return sizeText(sumBytes(list), list.some(function (e) { return e.approx }), list.some(function (e) { return e.upto }))
+}
+
+// What deleting an entry does not give back, "" when nothing is held.
+function heldText(entry) {
+    if (!entry || !(entry.held > 0)) return ""
+    return entry.held_by === "snapshots"
+        ? formatBytes(entry.held) + " more stays held by snapshots or copies"
+        : formatBytes(entry.held) + " more is still used by other files"
 }
 
 // Entries whose label, detail or path contains `query` (case-insensitive).

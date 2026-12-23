@@ -57,6 +57,8 @@ TestCase {
         compare(r.count, 2)
         compare(r.bytes, 38 * gib)
         verify(r.approx, "pacman's size is an upper bound")
+        verify(r.upto)
+        compare(S.sizeText(r.bytes, r.approx, r.upto), "up to 38.0 G")
         compare(r.root.join("|"), "paccache -rk2 && paccache -ruk0")
         compare(r.user.join("|"), "uv cache clean")
         r = S.selection(entries, { docker: true, dl: true, old: true })
@@ -64,7 +66,20 @@ TestCase {
         compare(r.unknown, 1)
         compare(r.bytes, 2 * gib)
         verify(!r.approx)
+        verify(!r.upto)
         compare(S.selection(entries, {}).count, 0)
+    }
+
+    function test_size_and_held_text() {
+        compare(S.sizeText(2 * gib, false, false), "2.0 G")
+        compare(S.sizeText(2 * gib, true, false), "~ 2.0 G")
+        compare(S.sizeText(2 * gib, true, true), "up to 2.0 G")
+        compare(S.heldText({ held: 0, held_by: "" }), "")
+        compare(S.heldText({}), "", "output of an older scanner has no held")
+        compare(S.heldText({ held: gib, held_by: "snapshots" }),
+                "1.0 G more stays held by snapshots or copies")
+        compare(S.sumText([{ bytes: gib, approx: true }, { bytes: gib }]), "~ 2.0 G")
+        compare(S.heldText({ held: gib, held_by: "other files" }), "1.0 G more is still used by other files")
     }
 
     function test_filter() {

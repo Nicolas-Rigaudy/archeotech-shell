@@ -30,15 +30,20 @@ reports what it has with "partial": true.
 import argparse
 import concurrent.futures as cf
 import datetime as dt
+import fcntl
 import glob
 import json
 import os
+import random
 import re
 import shlex
 import shutil
+import stat
+import struct
 import subprocess
 import sys
 import time
+import zlib
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 SHIPPED = os.path.join(HERE, "storage-sources.json")
@@ -205,12 +210,219 @@ def du(args, clock):
     return lines, complete
 
 
-def size_of(path, clock):
-    """(bytes or None, approx) of one path."""
-    lines, complete = du(["-s", path], clock)
-    if not lines:
-        return None, True
-    return lines[-1][0], not complete
+# ── space a delete gives back ────────────────────────────────────────────────
+FIEMAP = 0xC020660B                     # _IOWR('f', 11, struct fiemap), needs no root
+FE_LAST, FE_NO_PLACE, FE_ENCODED, FE_INLINE, FE_SHARED = 0x1, 0x2 | 0x4, 0x8, 0x200, 0x2000
+FE_INSIDE = 1 << 32                     # ours: used by two files of the same set
+FE_BATCH = 256
+SAMPLE_BYTES, SAMPLE_SECS = 32 * 1024 * 1024, 1.0  # repacked per entry to learn its compression
+
+
+def extents(fd):
+    """[(physical, length, flags, logical)] of one open file; OSError where unsupported."""
+    out, start = [], 0
+    while True:
+        buf = bytearray(struct.pack("=QQIIII", start, 2 ** 64 - 1 - start, 0, 0, FE_BATCH, 0)
+                        + bytes(56 * FE_BATCH))
+        fcntl.ioctl(fd, FIEMAP, buf)
+        n = struct.unpack_from("=I", buf, 20)[0]
+        for i in range(n):
+            logical, phys, length, _, _, flags = struct.unpack_from("=QQQQQI", buf, 32 + 56 * i)
+            out.append((phys, length, flags, logical))
+        if n == 0 or flags & FE_LAST:
+            return out
+        start = logical + length
+
+
+def packer():
+    """btrfs's usual compressor (zstd:1), or zlib where Python has no zstd."""
+    try:
+        from compression import zstd
+        return lambda data: len(zstd.compress(data, level=1))
+    except ImportError:
+        return lambda data: len(zlib.compress(data, 1))
+
+
+def packed_ratio(places, seconds=SAMPLE_SECS):
+    """Disk bytes per unpacked byte of compressed extents [(path, logical, length)].
+
+    The kernel tells only root the packed size of an extent, so a random sample
+    is read and packed again the way btrfs does it (whole 4K blocks). None when
+    nothing could be read."""
+    pack, stop = packer(), time.monotonic() + seconds
+    disk = unpacked = 0
+    for path, logical, length in random.Random(0).sample(places, len(places)):
+        if unpacked >= SAMPLE_BYTES or time.monotonic() > stop:
+            break
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+            try:
+                data = os.pread(fd, min(length, 1 << 20), logical)
+            finally:
+                os.close(fd)
+        except OSError:
+            continue
+        if data:
+            unpacked += len(data)
+            disk += min(len(data), -(-pack(data) // 4096) * 4096)
+    return disk / unpacked if unpacked else None
+
+
+def sum_extents(ext, ratio=packed_ratio, snapshots=False):
+    """(freed, held, approx) of [(physical, length, flags, held, place)].
+
+    Compressed extents report their unpacked length: `ratio` tells how much of it
+    is on disk. Data inlined in the metadata frees no data blocks and is left out.
+    A shared extent met in two files of the set is taken as shared between those
+    only, unless the filesystem has `snapshots`; else something outside holds it."""
+    placed, sums, guessed = {}, [0, 0], False   # sums: freed, held
+    for phys, length, flags, kept, place in ext:
+        if flags & FE_INLINE:
+            continue
+        if flags & FE_NO_PLACE:
+            sums[kept] += length
+        else:                           # one extent used by several files counts once
+            old = placed.get(phys, (0, 0, True, place))
+            both = old[3][0] != place[0] and not snapshots
+            placed[phys] = (max(old[0], length), old[1] | flags | (FE_INSIDE if both else 0), old[2] and kept, place)
+    packed, places = [0, 0], []
+    for length, flags, kept, place in placed.values():
+        if flags & FE_SHARED:
+            if flags & FE_INSIDE:
+                guessed = True
+            else:
+                kept = True
+        if flags & FE_ENCODED:
+            packed[kept] += length
+            places.append(place + (length,))
+        else:
+            sums[kept] += length
+    if places:
+        r = ratio(places)
+        r = 1 if r is None else r
+        sums = [n + int(p * r) for n, p in zip(sums, packed)]
+    return sums[0], sums[1], guessed or packed[0] > 0
+
+
+def disk_size(paths, clock):
+    """(freed or None, held, approx): what deleting `paths` gives back on disk.
+    held = bytes that stay in use because a snapshot, a reflink copy or a hard
+    link outside `paths` still has them. Out of time, the size is unknown rather
+    than a part of it. Like `du -x`, stays on one filesystem."""
+    if clock.expired():
+        return None, 0, True
+    ext, links, approx, found, snapshots = [], {}, False, False, False
+
+    def failed(_):
+        nonlocal approx
+        approx = True
+
+    def add(path, dev):
+        nonlocal approx
+        try:
+            st = os.lstat(path)
+        except OSError:
+            return
+        if not stat.S_ISREG(st.st_mode) or st.st_dev != dev:
+            return
+        key = (st.st_dev, st.st_ino) if st.st_nlink > 1 else None
+        if key:
+            seen = links.setdefault(key, [0, st.st_nlink])
+            seen[0] += 1
+            if seen[0] > 1:
+                return
+        found_ext = None
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+            try:
+                found_ext = extents(fd)
+            finally:
+                os.close(fd)
+        except PermissionError:
+            approx = True
+        except OSError:                 # no FIEMAP here (tmpfs, NFS…)
+            pass
+        if found_ext is None:
+            found_ext = [(0, st.st_blocks * 512, FE_NO_PLACE, 0)]
+        ext.extend((p, n, f, key, (path, at)) for p, n, f, at in found_ext)
+
+    for top in paths:
+        try:
+            st = os.lstat(top)
+        except OSError:
+            approx = True
+            continue
+        found = True
+        snapshots = snapshots or st.st_dev in snapshot_devs()
+        if not stat.S_ISDIR(st.st_mode):
+            add(top, st.st_dev)
+            if clock.expired():
+                return None, 0, True
+            continue
+        if not os.access(top, os.R_OK | os.X_OK):
+            return None, 0, True
+        for base, dirs, files in os.walk(top, onerror=failed):
+            try:
+                dirs[:] = [d for d in dirs if os.lstat(os.path.join(base, d)).st_dev == st.st_dev]
+            except OSError:
+                approx = True
+            for f in files:
+                if clock.expired():
+                    return None, 0, True
+                add(os.path.join(base, f), st.st_dev)
+    if not found and paths:
+        return None, 0, True
+    freed, held, guessed = sum_extents(
+        [(p, n, f, k is not None and links[k][0] < links[k][1], at) for p, n, f, k, at in ext],
+        lambda places: packed_ratio(places, max(0.1, min(SAMPLE_SECS, clock.left()))), snapshots)
+    return freed, held, approx or guessed
+
+
+_snapshot_devs = None
+
+
+def snapshot_devs():
+    """Device numbers of the subvolumes snapper takes snapshots of."""
+    global _snapshot_devs
+    if _snapshot_devs is None:
+        devs = set()                    # assigned whole: entries are sized in threads
+        try:
+            out = subprocess.run(["snapper", "--csvout", "list-configs", "--columns", "subvolume"],
+                                 capture_output=True, text=True, timeout=3).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            out = ""
+        for line in out.splitlines()[1:]:
+            try:
+                devs.add(os.stat(line.strip()).st_dev)
+            except OSError:
+                pass
+        _snapshot_devs = devs
+    return _snapshot_devs
+
+
+def held_by(paths):
+    """What keeps the held bytes of `paths` in use: "snapshots" or "other files"."""
+    for p in paths:
+        try:
+            if os.stat(p).st_dev in snapshot_devs():
+                return "snapshots"
+        except OSError:
+            pass
+    return "other files"
+
+
+def files_from(cmd, clock):
+    """The paths a source's files_command lists (NUL or newline separated), or None."""
+    if clock.expired():
+        return None
+    try:
+        p = subprocess.run(["sh", "-c", cmd], capture_output=True, text=True, errors="surrogateescape",
+                           timeout=min(15, clock.left()))
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if p.returncode != 0:
+        return None
+    return sorted({f for f in re.split(r"[\0\n]", p.stdout) if os.path.isabs(f)})
 
 
 def shell_text(cmd, clock):
@@ -285,6 +497,10 @@ def check_source(s):
         return "%s: action command needs a command" % sid
     if not (s.get("path") or s.get("paths") or s["action"] == "command"):
         return "%s: no path" % sid
+    if s.get("files_command") is not None and not isinstance(s["files_command"], str):
+        return "%s: files_command must be a command" % sid
+    if type(s.get("keep_bytes", 0)) is not int or s.get("keep_bytes", 0) < 0:
+        return "%s: keep_bytes must be a number of bytes" % sid
     if "children" in s and not has_children(s):
         return "%s: children must be an object" % sid
     if has_children(s) and s["action"] not in ("remove", "trash"):
@@ -422,17 +638,24 @@ def plan_entries(sources, clock, rejected):
 
 def make_entry(plan, clock):
     s, paths, known, eid = plan
-    approx = False
+    held, approx, upto = 0, False, bool(s.get("upto"))
     if s.get("size") == "none":
         b = None
-    elif known is not None:
-        b = known
     else:
-        b = 0
-        for p in paths:
-            pb, pa = size_of(p, clock)
-            approx = approx or pa
-            b = None if pb is None or b is None else b + pb
+        # A command follows a cache folder that is a symlink; rm and the Trash do not.
+        targets = [os.path.realpath(p) for p in paths] if s.get("action") == "command" else paths
+        if s.get("files_command"):
+            targets = files_from(s["files_command"], clock)
+            if targets is None:         # the folder's own size is only a ceiling
+                targets, upto = paths, True
+        b, held, approx = disk_size(targets, clock)
+        if b is None:
+            b = known                   # du's figure, before compression
+            upto = upto or b is not None
+        elif s.get("keep_bytes"):
+            b = max(0, b - s["keep_bytes"])
+            if b == 0:
+                held, approx, upto = 0, False, False
     first = paths[0] if paths else ""
     grouped = has_children(s) and s["children"].get("group", True)
     if grouped:
@@ -446,7 +669,8 @@ def make_entry(plan, clock):
     return {
         "id": eid, "source": s["id"], "label": fill(s["label"], first), "detail": detail,
         "cost": fill(s.get("cost", ""), first), "tier": s["tier"], "action": s["action"],
-        "root": bool(s.get("root")), "bytes": b, "approx": approx, "upto": bool(s.get("upto")),
+        "root": bool(s.get("root")), "bytes": b, "approx": approx, "upto": upto,
+        "held": held, "held_by": held_by(paths) if held else "",
         "paths": paths, "commands": commands_for(s, paths), "checked": bool(checked),
         "user": s["_user"],
     }
@@ -591,6 +815,14 @@ def _emit(**ev):
     print(json.dumps(ev, separators=(",", ":")), flush=True)
 
 
+def settle(mount):
+    """btrfs gives deleted space back at the next commit: force it before reading."""
+    try:
+        subprocess.run(["sync", "-f", mount], timeout=30, capture_output=True)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def run_cleanup(jobs, pkexec):
     """Admin jobs first, all in one `pkexec sh -c` (one password prompt, asked
     straight away), then the user's own. Prints one JSON line per event."""
@@ -706,6 +938,7 @@ def main_run(a):
         _emit(event="done", id=eid, ok=False, error=why)
     pkexec = shlex.split(os.environ.get("STORAGE_SCAN_PKEXEC", "pkexec"))
     failed = run_cleanup(jobs, pkexec) + len(refused)
+    settle(a.mount)
     after = root_info(a.mount)
     freed = max(0, (after or {}).get("free", 0) - (before or {}).get("free", 0))
     _emit(event="result", ok=failed == 0, before=before, after=after, freed=freed, failed=failed)
