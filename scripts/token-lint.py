@@ -46,6 +46,8 @@ RULES = [
 # modules/ holds the plugin examples: they run against the plugin API and keep
 # literal fallbacks for hosts without Appearance (docs/WIDGET_API.md).
 SKIP_DIRS = {"tests", "modules", "packs"}
+# Review mocks: rendered for a decision, never loaded by the shell.
+SKIP_PATHS = {pathlib.Path("docs/mocks")}
 # Per-rule exemptions: (path prefixes, exact files) a rule does not apply to.
 EXEMPT = {
     "hex colour": ({"Commons"}, {pathlib.Path("Services/Theming/ThemeCatalog.qml")}),
@@ -59,7 +61,7 @@ def main():
     hits = 0
     for p in sorted(ROOT.rglob("*.qml")):
         rel = p.relative_to(ROOT)
-        if rel in ALLOWED or rel.parts[0] in SKIP_DIRS:
+        if rel in ALLOWED or rel.parts[0] in SKIP_DIRS or SKIP_PATHS & set(rel.parents):
             continue
         for n, line in enumerate(p.read_text().splitlines(), 1):
             code = line.split("//", 1)[0]
