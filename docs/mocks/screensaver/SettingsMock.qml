@@ -48,15 +48,25 @@ PanelWindow {
 
                     SectionLabel { text: "SCREENSAVER" }
                     SettingsCard {
+                        Loader {
+                            visible: win.option === "viewer"
+                            active: visible
+                            Layout.fillWidth: true
+                            sourceComponent: PickerViewer {}
+                        }
+                        Item { visible: win.option === "viewer"; implicitHeight: Commons.Appearance.spacing.s2 }
+                        Divider { visible: win.option === "viewer" }
                         ToggleRow { label: "Start when idle"; description: "Before the lock, which comes at 20 min"; checked: true }
                         ButtonGroupRow {
                             options: [{ value: "2", label: "2 min" }, { value: "5", label: "5 min" }, { value: "10", label: "10 min" }, { value: "15", label: "15 min" }]
                             currentValue: "5"
                         }
-                        Item { implicitHeight: Commons.Appearance.spacing.s3 }
-                        Divider {}
-                        Item { implicitHeight: Commons.Appearance.spacing.s3 }
+                        Item { visible: win.option !== "viewer"; implicitHeight: Commons.Appearance.spacing.s3 }
+                        Divider { visible: win.option !== "viewer" }
+                        Item { visible: win.option !== "viewer"; implicitHeight: Commons.Appearance.spacing.s3 }
                         Loader {
+                            visible: win.option !== "viewer"
+                            active: visible
                             Layout.fillWidth: true
                             sourceComponent: win.option === "gallery" ? gallery : win.option === "compact" ? compact : list
                         }

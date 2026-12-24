@@ -3,7 +3,7 @@
 #   docs/mocks/screensaver/render.sh <out-dir> <dark|light> <mock> [shot.sh args...]
 # Mocks: see Stage.qml. Quickshell only accepts imports under its config root, so
 # a temporary entry file sits in the repo root for the run and is removed after.
-# After editing shaders/aurora.frag:
+# After editing a shader (same for each .frag):
 #   qsb --glsl "100 es,120,150" --hlsl 50 --msl 12 -o aurora.frag.qsb aurora.frag
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
