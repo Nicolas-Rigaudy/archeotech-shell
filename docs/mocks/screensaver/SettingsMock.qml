@@ -56,7 +56,7 @@ PanelWindow {
                         }
                         Item { visible: win.option === "viewer"; implicitHeight: Commons.Appearance.spacing.s2 }
                         Divider { visible: win.option === "viewer" }
-                        ToggleRow { label: "Start when idle"; description: "Before the lock, which comes at 20 min"; checked: true }
+                        ToggleRow { label: "Start when idle"; checked: true }
                         ButtonGroupRow {
                             options: [{ value: "2", label: "2 min" }, { value: "5", label: "5 min" }, { value: "10", label: "10 min" }, { value: "15", label: "15 min" }]
                             currentValue: "5"
@@ -72,7 +72,7 @@ PanelWindow {
                         }
                         Item { implicitHeight: Commons.Appearance.spacing.s2 }
                         Divider {}
-                        ToggleRow { label: "Shuffle"; description: "A different one each time" }
+                        ToggleRow { label: "Shuffle" }
                     }
                     Item { implicitHeight: Commons.Appearance.spacing.s2 }
                     SectionLabel { text: "IDLE & SLEEP" }

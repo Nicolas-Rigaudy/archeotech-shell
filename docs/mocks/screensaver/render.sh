@@ -3,8 +3,8 @@
 #   docs/mocks/screensaver/render.sh <out-dir> <dark|light> <mock> [shot.sh args...]
 # Mocks: see Stage.qml. Quickshell only accepts imports under its config root, so
 # a temporary entry file sits in the repo root for the run and is removed after.
-# After editing a shader (same for each .frag):
-#   qsb --glsl "100 es,120,150" --hlsl 50 --msl 12 -o aurora.frag.qsb aurora.frag
+# Round 3 needs the Nest faces in fonts/ (not committed: Barlow Condensed, Orbitron, Oxanium from Google Fonts)
+# and the bot art in bots/ (bots.mjs). After editing a shader: shaders/build.sh
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 OUT="${1:?out-dir}"; MODE="${2:?dark|light}"; MOCK="${3:?mock}"; shift 3

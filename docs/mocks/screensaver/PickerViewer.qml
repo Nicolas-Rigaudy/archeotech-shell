@@ -8,13 +8,14 @@ import "Sources.js" as Sources
 // it, and a button that plays the choice on the desktop.
 ColumnLayout {
     id: root
-    property string current: "aurora"
+    property string current: "wings"
     readonly property var cur: Sources.list.find(s => s.id === current)
     spacing: Commons.Appearance.spacing.s3
     SourceView {
-        Layout.fillWidth: true
-        Layout.preferredHeight: width * 0.55
-        source: root.current; live: true; radius: Commons.Appearance.radius.md
+        Layout.alignment: Qt.AlignHCenter   // the whole 16:10 screen, nothing cropped
+        Layout.preferredWidth: 520
+        Layout.preferredHeight: 325
+        source: root.current; radius: Commons.Appearance.radius.md
     }
     RowLayout {
         Layout.fillWidth: true
@@ -28,7 +29,7 @@ ColumnLayout {
     }
     GridLayout {
         Layout.fillWidth: true
-        columns: 5
+        columns: 6
         columnSpacing: Commons.Appearance.spacing.s2
         rowSpacing: Commons.Appearance.spacing.s2
         Repeater {
@@ -45,6 +46,5 @@ ColumnLayout {
                         font.weight: tile.on ? Font.DemiBold : Font.Normal }
             }
         }
-        Item { Layout.fillWidth: true; Layout.preferredWidth: 1 }
     }
 }
