@@ -76,6 +76,16 @@ function sumBytes(list) {
     return b
 }
 
+// The entries whose cleanup gives space back at once: a move to the Trash does not.
+function freeing(list) {
+    return (list || []).filter(function (e) { return e.action !== "trash" && e.action !== "open" })
+}
+
+// 91.15 → "91.2 %"; "" without a reading.
+function pctText(p) {
+    return typeof p === "number" && !isNaN(p) ? p.toFixed(1) + " %" : ""
+}
+
 // The entries' default selection: { id: true } for the ones the helper pre-ticks.
 function defaultSelection(entries) {
     var sel = {}
@@ -83,21 +93,25 @@ function defaultSelection(entries) {
     return sel
 }
 
-// What a selection frees: { count, bytes, approx, upto, unknown, root, user }.
+// What a selection frees: { count, bytes, approx, upto, unknown, trashed, root, user }.
+// trashed = bytes that only move to the Trash (not in `bytes`: they free nothing yet).
 // approx = some sizes are estimates, upto = some are ceilings (the command keeps
 // part), unknown = some have no size.
 // Root commands are listed apart: the panel runs them under one pkexec prompt.
 // Open-only entries never run anything and do not count.
 function selection(entries, sel) {
-    var r = { count: 0, bytes: 0, approx: false, upto: false, unknown: 0, root: [], user: [] }
+    var r = { count: 0, bytes: 0, approx: false, upto: false, unknown: 0, trashed: 0, root: [], user: [] }
     for (var i = 0; i < (entries || []).length; i++) {
         var e = entries[i]
         if (!sel || !sel[e.id] || e.action === "open") continue
         r.count++
-        if (typeof e.bytes === "number") r.bytes += e.bytes
-        else r.unknown++
-        if (e.approx || e.upto) r.approx = true
-        if (e.upto) r.upto = true
+        if (e.action === "trash") r.trashed += e.bytes || 0
+        else {
+            if (typeof e.bytes === "number") r.bytes += e.bytes
+            else r.unknown++
+            if (e.approx || e.upto) r.approx = true
+            if (e.upto) r.upto = true
+        }
         var cmds = e.commands || []
         for (var j = 0; j < cmds.length; j++) (e.root ? r.root : r.user).push(cmds[j])
     }
@@ -120,6 +134,52 @@ function heldText(entry) {
     return entry.held_by === "snapshots"
         ? formatBytes(entry.held) + " more stays held by snapshots or copies"
         : formatBytes(entry.held) + " more is still used by other files"
+}
+
+// The second line of a cleanup row: what the scan found, the cost, what stays held.
+function rowNote(entry) {
+    return [entry.note || "", entry.cost || (entry.note ? "" : entry.detail) || "", heldText(entry),
+            entry.snapshotted && !(entry.held > 0) ? "recent snapshots may hold the space for a while" : ""]
+        .filter(function (t) { return t }).join("  ·  ")
+}
+
+var MIB = 1024 * 1024
+
+// What a finished row reports beside its freed size (ev = the helper's "done" line):
+// why less came back than the files took. "" when there is nothing to add.
+function outcomeText(ev, action) {
+    if (!ev || !ev.ok) return ""
+    if (action === "trash") return "Moved to the Trash: the space comes back once it is emptied"
+    var out = []
+    if (ev.held >= MIB) out.push(formatBytes(ev.held) + (ev.held_by === "snapshots"
+        ? " is still held by snapshots, until they expire" : " is still used by other files"))
+    if (ev.in_use >= MIB) out.push(formatBytes(ev.in_use) + " comes back when "
+        + ((ev.in_use_by || []).join(", ") || "the app using it") + " closes")
+    if (out.length || typeof ev.freed !== "number") return out.join("  ·  ")
+    if (!(ev.expected > 0)) return ev.freed < MIB ? "Nothing to remove" : ""
+    if (!ev.upto && ev.expected - ev.freed > Math.max(64 * MIB, ev.expected / 2))
+        return "Expected " + formatBytes(ev.expected) + ": the command kept part, or other programs wrote to the disk meanwhile"
+    return ""
+}
+
+// Used % before and after a run, and why the bar may still read the same. "" when unknown.
+function percentNote(result) {
+    var b = result && result.before, a = result && result.after
+    if (!b || !a || typeof b.used_pct_exact !== "number" || typeof a.used_pct_exact !== "number") return ""
+    var t = "Used went from " + pctText(b.used_pct_exact) + " to " + pctText(a.used_pct_exact) + "."
+    if (b.used_pct === a.used_pct)
+        t += " The bar shows whole percents and one point is " + formatBytes(a.size / 100) + " on this disk: it still reads " + a.used_pct + " %."
+    return t
+}
+
+// Explore's total against the whole disk: `home` + the readable system folders,
+// then what neither shows. "" when the home folder is on another disk.
+function coverageText(coverage, home, used) {
+    if (!coverage || !(used > 0)) return ""
+    var sys = sumBytes(coverage.outside || []), rest = used - home - sys
+    return "~ is " + formatBytes(home) + " of the " + formatBytes(used) + " used on /  ·  system folders " + formatBytes(sys)
+        + (rest > 0 ? "  ·  the other " + formatBytes(rest) + " is snapshots, Docker and folders only admin can read"
+                    : "  ·  sizes are before btrfs compression: they add up to more than the disk uses")
 }
 
 // Entries whose label, detail or path contains `query` (case-insensitive).

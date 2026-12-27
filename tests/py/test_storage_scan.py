@@ -42,8 +42,11 @@ class TempHome(unittest.TestCase):
         for k in [k for k in os.environ if k.startswith("XDG_") and k.endswith("_DIR")]:
             del os.environ[k]
         ss.setup_env()
+        self.outside = mock.patch.object(ss, "OUTSIDE", ())     # no walk of the real /usr
+        self.outside.start()
 
     def tearDown(self):
+        self.outside.stop()
         self.env.stop()
         self.tmp.cleanup()
 
@@ -327,7 +330,7 @@ class Partial(TempHome):
         real = subprocess.run
 
         def slow(cmd, **kw):
-            if cmd[:2] == ["du", "-xb"] and "--max-depth=3" in cmd:
+            if cmd[:3] == ["du", "-x", "-B1"] and "--max-depth=3" in cmd:
                 raise subprocess.TimeoutExpired(cmd, 1, output=b"100\t%s/x/y\n300\t%s/x\n" % (
                     self.home.encode(), self.home.encode()))
             return real(cmd, **kw)
@@ -343,16 +346,14 @@ class Partial(TempHome):
         self.assertEqual(set(d), {"version", "generated", "root"})
         r = d["root"]
         self.assertGreater(r["size"], 0)
-        self.assertEqual(r["free_pct"] + r["used_pct"], 100)
+        self.assertAlmostEqual(r["free_pct_exact"] + r["used_pct_exact"], 100, places=1)
+        self.assertEqual(r["free_pct"], int(r["free"] * 100 // r["size"]))
+        self.assertLessEqual(abs(r["used_pct"] - r["used_pct_exact"]), 0.51, "nearest whole percent")
 
     def test_bad_mount_reports_an_error(self):
         code, d = self.scan("--root", "--mount", self.h("no-such-mount"))
         self.assertEqual(code, 1)
         self.assertIn("cannot read free space", d["error"])
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class DiskSize(TempHome):
@@ -571,3 +572,231 @@ class Run(TempHome):
         with contextlib.redirect_stdout(out):
             self.assertEqual(ss.main(["--no-user-sources", "--run", "{not json"]), 2)
         self.assertFalse(json.loads(out.getvalue())["ok"])
+
+
+class ShippedSources(TempHome):
+    """Every shipped cleanup source, run for real on throwaway data: it deletes what
+    its row says, nothing else. System tools that act on the machine (docker, snapper,
+    flatpak) are stand-ins; paccache and journalctl are pointed at a temp folder."""
+
+    def setUp(self):
+        super().setUp()
+        with open(ss.SHIPPED) as f:
+            self.shipped = {s["id"]: s for s in json.load(f)["sources"]}
+        self.bin = self.h("bin")
+        os.makedirs(self.bin)
+
+    def tool(self, name, body):
+        p = os.path.join(self.bin, name)
+        pathlib.Path(p).write_text("#!/bin/sh\necho \"%s $*\" >> '%s'\n%s\n" % (name, self.h("calls"), body))
+        os.chmod(p, 0o755)
+
+    def calls(self):
+        p = pathlib.Path(self.h("calls"))
+        return p.read_text().splitlines() if p.exists() else []
+
+    def run_row(self, source, before_run=None):
+        """(scan entry, done line) of one source."""
+        src = self.sources([source], "one.json")
+        with mock.patch.dict(os.environ, {"PATH": self.bin + ":" + os.environ["PATH"], "STORAGE_SCAN_PKEXEC": "env"}):
+            _, d = self.scan("--sources", src)
+            e = next(e for e in d["entries"] if e["source"] == source["id"])
+            if before_run:
+                before_run()
+            out = io.StringIO()
+            with mock.patch.object(ss, "SHIPPED", self.h("none.json")), contextlib.redirect_stdout(out):
+                ss.main(["--no-user-sources", "--sources", src, "--run",
+                         json.dumps({"entries": [{"id": e["id"], "commands": e["commands"]}]})])
+        lines = [json.loads(l) for l in out.getvalue().splitlines()]
+        return e, next(l for l in lines if l["event"] == "done")
+
+    def test_every_source_has_a_test(self):
+        self.assertEqual(set(self.shipped), {"pacman", "paru", "yay", "journal", "trash", "uv", "pip", "npm", "cargo",
+                                             "go-build", "flatpak", "docker", "snapper", "app-caches", "downloads"})
+
+    def test_folder_caches(self):
+        for sid, rel in (("paru", ".cache/paru/clone"), ("yay", ".cache/yay"), ("pip", ".cache/pip"),
+                         ("npm", ".npm/_cacache"), ("cargo", ".cargo/registry/cache"), ("go-build", ".cache/go-build")):
+            with self.subTest(sid):
+                blob(self.h(rel + "/d/a"), MB)
+                blob(self.h(os.path.dirname(rel) + "/keep"), 4096)
+                e, done = self.run_row(self.shipped[sid])
+                self.assertAlmostEqual(e["bytes"], MB, delta=MB // 8)
+                self.assertTrue(done["ok"], done)
+                self.assertAlmostEqual(done["expected"], MB, delta=MB // 8)
+                self.assertFalse(os.path.exists(self.h(rel)))
+                self.assertTrue(os.path.exists(self.h(os.path.dirname(rel) + "/keep")))
+
+    def test_trash(self):
+        for d in ("files", "info", "expunged"):
+            blob(self.h(".local/share/Trash/%s/a" % d), MB)
+        e, done = self.run_row(self.shipped["trash"])
+        self.assertAlmostEqual(e["bytes"], 3 * MB, delta=MB // 4)
+        self.assertTrue(done["ok"], done)
+        self.assertEqual(os.listdir(self.h(".local/share/Trash")), [])
+
+    @unittest.skipUnless(shutil.which("uv"), "needs uv")
+    def test_uv(self):
+        blob(self.h(".cache/uv/archive-v0/x/a"), MB)
+        with open(self.h(".cache/uv/CACHEDIR.TAG"), "w") as f:      # uv refuses a folder without it
+            f.write("Signature: 8a477f597d28d172789f06886806bc55")
+        del os.environ["UV_CACHE_DIR"]      # uv reads an empty value as a usage error
+        _, done = self.run_row(self.shipped["uv"])
+        self.assertTrue(done["ok"], done)
+        self.assertFalse(os.path.exists(self.h(".cache/uv/archive-v0/x/a")))
+
+    def test_app_caches_run_after_one_shrank_and_one_went(self):
+        for n in ("one", "two", "three"):
+            blob(self.h(".cache/%s/a" % n), 2 * MB)
+        s = dict(self.shipped["app-caches"], children={"min_bytes": MB, "max": 8, "group": True})
+
+        def meanwhile():
+            os.truncate(self.h(".cache/one/a"), 10)
+            shutil.rmtree(self.h(".cache/two"))
+            blob(self.h(".cache/new/a"), 2 * MB)
+        e, done = self.run_row(s, meanwhile)
+        self.assertEqual(len(e["commands"]), 3)
+        self.assertTrue(done["ok"], done)
+        self.assertEqual(os.listdir(self.h(".cache")), ["new"], "only what was confirmed goes")
+        self.assertAlmostEqual(done["expected"], 2 * MB, delta=MB // 8)
+
+    @unittest.skipUnless(shutil.which("paccache"), "needs paccache")
+    def test_pacman(self):
+        cache, r = self.h("pkg"), self.h("r")
+        os.makedirs(cache)
+        os.makedirs(r)
+        blob(os.path.join(r, "data"), MB)
+        for v in "1234":
+            pathlib.Path(r, ".PKGINFO").write_text("pkgname = zz-test\npkgver = %s-1\narch = any\n" % v)
+            subprocess.run(["tar", "-cf", os.path.join(cache, "zz-test-%s-1-any.pkg.tar" % v), "-C", r,
+                            ".PKGINFO", "data"], check=True)
+        # Only the "keep 2" half: the other one asks the real package database.
+        s = dict(self.shipped["pacman"], path=cache)
+        for k in ("command", "files_command"):
+            s[k] = s[k].split("&&")[0].strip() + " -c '%s'" % cache
+        e, done = self.run_row(s)
+        self.assertAlmostEqual(e["bytes"], 2 * MB, delta=MB // 4)
+        self.assertTrue(done["ok"], done)
+        self.assertEqual(sorted(os.listdir(cache)), ["zz-test-3-1-any.pkg.tar", "zz-test-4-1-any.pkg.tar"])
+
+    @unittest.skipUnless(shutil.which("journalctl"), "needs journalctl")
+    def test_journal_size_is_what_vacuum_deletes(self):
+        j = self.h("journal")
+        for i in range(5):
+            blob(j + "/system@%s-%016x-%016x.journal" % ("ab" * 16, i + 1, 0x0006500000000000 + i), 4 * MB)
+        blob(j + "/system@%016x-%016x.journal~" % (0x0006400000000000, 7), 4 * MB)
+        blob(j + "/system.journal", 8 * MB)
+        s = dict(self.shipped["journal"], path=j, journal_keep_bytes=12 * MB,
+                 command="journalctl --directory='%s' --vacuum-size=12M" % j)
+        self.assertEqual(self.shipped["journal"]["command"], "journalctl --vacuum-size=500M")
+        self.assertEqual(self.shipped["journal"]["journal_keep_bytes"], 500 * MB)
+        predicted = {os.path.basename(p) for p in ss.vacuum_files([j], 12 * MB)}
+        was = set(os.listdir(j))
+        e, done = self.run_row(s)
+        self.assertTrue(done["ok"], done)
+        self.assertEqual(was - set(os.listdir(j)), predicted)
+        self.assertEqual(e["bytes"], len(predicted) * 4 * MB)
+
+    def test_docker_says_what_snapshots_keep(self):
+        self.tool("docker", 'case "$1" in system) [ "$2" = prune ] && echo "Total reclaimed space: 1.5GB" '
+                            '|| echo "Build Cache=0B";; esac')
+        s = dict(self.shipped["docker"], data_path=self.home)
+        with mock.patch.object(ss, "_snapshot_devs", {os.stat(self.home).st_dev}):
+            e, done = self.run_row(s)
+        self.assertIsNone(e["bytes"])
+        self.assertTrue(e["snapshotted"])
+        self.assertIn("0 dangling images", e["note"])
+        self.assertIn("docker system prune -f", self.calls())
+        self.assertEqual((done["ok"], done["expected"]), (True, 1500000000))
+        self.assertEqual((done["held_by"], done["held"]), ("snapshots", 1500000000 - done["freed"]))
+
+    def test_snapper_note_compares_with_the_limit(self):
+        os.makedirs(self.h("snaps"))
+        s = dict(self.shipped["snapper"], path=self.h("snaps"))
+        for limit, said in (("2-10", "little or nothing to remove"), ("2", "the oldest go")):
+            self.tool("snapper", 'case "$*" in *get-config*) echo "NUMBER_LIMIT,%s";; '
+                                 "*columns*) printf 'cleanup\\nnumber\\ntimeline\\nnumber\\nnumber\\n';; esac" % limit)
+            e, done = self.run_row(s)
+            self.assertIn("3 numbered snapshots", e["note"])
+            self.assertIn(said, e["note"])
+            self.assertTrue(done["ok"], done)
+        self.assertIn("snapper -c root cleanup number", self.calls())
+
+    def test_flatpak_shows_its_error(self):
+        self.tool("flatpak", "echo 'error: no remote' >&2; exit 3")
+        _, done = self.run_row(self.shipped["flatpak"])
+        self.assertEqual((done["ok"], done["error"]), (False, "error: no remote"))
+        self.assertEqual(self.calls(), ["flatpak uninstall --unused -y"])
+
+    def test_a_move_to_the_trash_frees_nothing(self):
+        self.tool("gio", "")
+        blob(self.h("old/a"), MB)
+        e, done = self.run_row({"id": "old", "label": "Old", "path": "~/old", "tier": "review", "action": "trash"})
+        self.assertAlmostEqual(e["bytes"], MB, delta=MB // 8)
+        self.assertEqual((done["ok"], done["expected"], done["held"]), (True, 0, 0))
+
+    def test_downloads_only_opens(self):
+        blob(self.h("Downloads/a"), MB)
+        _, d = self.scan("--sources", self.sources([self.shipped["downloads"]]))
+        self.assertEqual((d["entries"][0]["commands"], d["entries"][0]["checked"]), ([], False))
+
+
+class Measured(TempHome):
+    """The freed figure comes from the filesystem, read before and after each row."""
+
+    def test_freed_matches_the_disk(self):
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            fstype = subprocess.run(["stat", "-f", "-c", "%T", d], capture_output=True, text=True).stdout.strip()
+            if fstype == "tmpfs":
+                self.skipTest("needs a disk")
+            size, seen = 128 * MB, []
+            for _ in range(4):      # other programs share the disk: a disturbed reading is taken again
+                cmds = []
+                for n in ("user", "root"):
+                    blob(os.path.join(d, n, "a"), size)
+                    cmds.append((n, n == "root", ["rm -rf -- '%s'" % os.path.join(d, n)]))
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    ss.settle(d)
+                    failed, freed = ss.run_cleanup(cmds, ["env"], d)
+                done = {l["id"]: l for l in map(json.loads, out.getvalue().splitlines()) if l["event"] == "done"}
+                self.assertEqual(failed, 0)
+                self.assertEqual(freed, done["user"]["freed"] + done["root"]["freed"])
+                seen.append([done[n]["freed"] for n in ("user", "root")])
+                if all(abs(b - size) < size // 3 for b in seen[-1]):
+                    return
+            self.fail("freed should be near %d, read %s" % (size, seen))
+
+    def test_a_deleted_file_still_open_is_reported(self):
+        blob(self.h(".cache/app/a"), MB)
+        with open(self.h(".cache/app/a"), "rb"):
+            shutil.rmtree(self.h(".cache/app"))
+            n, by = ss.open_deleted([self.h(".cache/app")])
+            self.assertEqual((n, len(by)), (MB, 1))
+            self.assertEqual(ss.open_deleted([self.h(".cache/other")]), (0, []))
+        self.assertEqual(ss.open_deleted([self.h(".cache/app")]), (0, []))
+
+    def test_reported_bytes(self):
+        self.assertEqual(ss.reported_bytes("Deleted\nTotal reclaimed space: 12.5kB\n"), 12500)
+        self.assertEqual(ss.reported_bytes("Total reclaimed space: 0B"), 0)
+        self.assertIsNone(ss.reported_bytes("done"))
+
+    def test_coverage_adds_the_folders_outside_home(self):
+        blob(self.h("sys/a"), MB)
+        blob(self.h("me/a"), MB)
+        with mock.patch.object(ss, "OUTSIDE", (self.h("sys"), self.h("none"))):
+            c = ss.coverage(self.h("me"), self.home, ss.Clock(20))
+        self.assertEqual([(o["path"], o["complete"]) for o in c["outside"]], [(self.h("sys"), True)])
+        self.assertAlmostEqual(c["outside"][0]["bytes"], MB, delta=MB // 8)
+        self.assertIsNone(ss.coverage("/proc", self.home, ss.Clock(20)), "another filesystem")
+
+    def test_tree_counts_blocks_not_holes(self):
+        os.makedirs(self.h("t"))
+        with open(self.h("t/sparse"), "wb") as f:
+            f.truncate(50 * MB)
+        _, d = self.scan("--tree", self.h("t"))
+        self.assertLess(d["tree"]["bytes"], MB)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -46,6 +46,7 @@ Item {
     Connections {
         target: root.store
         function onScanned() { root._applySelection() }
+        function onResultUnseenChanged() { if (root._resultShown) root.store.resultUnseen = false }
     }
     Component.onCompleted: {
         if (store.scannedAt > 0) _applySelection()
@@ -110,7 +111,7 @@ Item {
         stage = "run"
     }
     // The result page is on screen: it no longer needs to reopen the panel on it.
-    readonly property bool _resultShown: _panelOpen && stage === "run" && !store.running && store.resultUnseen
+    readonly property bool _resultShown: _panelOpen && stage === "run" && !store.running && store.lastResult !== null
     on_ResultShownChanged: if (_resultShown) store.resultUnseen = false
     function back() {
         if (stage === "confirm") { stage = "list"; return }

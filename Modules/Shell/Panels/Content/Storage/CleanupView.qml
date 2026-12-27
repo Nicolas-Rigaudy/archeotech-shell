@@ -38,7 +38,7 @@ RowLayout {
 
     function _tierTitle(t) { return t === "safe" ? "Safe to remove" : "Review first" }
     function _tierNote(g) {
-        if (g.tier === "review") return "to the Trash"
+        if (g.tier === "review") return "look before removing"
         var all = view._all.filter(e => e.tier === g.tier)
         var on = all.filter(e => view.sel[e.id])
         return on.length + " of " + all.length + "  ·  " + Logic.sumText(on)
@@ -141,6 +141,7 @@ RowLayout {
             text: view._pick.count === 0 ? "Tick what to remove on the left"
                 : view._pick.count + (view._pick.count === 1 ? " cleanup" : " cleanups")
                   + (view._rootCount ? "  ·  " + view._rootCount + (view._rootCount === 1 ? " needs" : " need") + " your password" : "")
+                  + (view._pick.trashed ? "  ·  " + Logic.formatBytes(view._pick.trashed) + " to the Trash, freed once emptied" : "")
                   + (view._pick.unknown ? "  ·  " + view._pick.unknown + " of unknown size" : "")
             color: Commons.Appearance.colors.overlay2
             font.family: Commons.Appearance.font.family

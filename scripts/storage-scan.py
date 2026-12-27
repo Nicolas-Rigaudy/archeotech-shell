@@ -188,12 +188,12 @@ class Clock:
 
 
 def du(args, clock):
-    """Run `du -xb ARGS`; return ([(bytes, path)], complete). Lines printed
+    """Run `du -x -B1 ARGS` (allocated blocks); return ([(bytes, path)], complete). Lines printed
     before a timeout are kept. Unreadable parts make the result incomplete."""
     if clock.expired():
         return [], False
     try:
-        p = subprocess.run(["du", "-xb"] + args, capture_output=True, text=True,
+        p = subprocess.run(["du", "-x", "-B1"] + args, capture_output=True, text=True,
                            errors="replace", timeout=clock.left())
         out, complete = p.stdout, p.returncode == 0
     except subprocess.TimeoutExpired as e:
@@ -402,13 +402,7 @@ def snapshot_devs():
 
 def held_by(paths):
     """What keeps the held bytes of `paths` in use: "snapshots" or "other files"."""
-    for p in paths:
-        try:
-            if os.stat(p).st_dev in snapshot_devs():
-                return "snapshots"
-        except OSError:
-            pass
-    return "other files"
+    return "snapshots" if on_snapshots(paths) else "other files"
 
 
 def files_from(cmd, clock):
@@ -423,6 +417,77 @@ def files_from(cmd, clock):
     if p.returncode != 0:
         return None
     return sorted({f for f in re.split(r"[\0\n]", p.stdout) if os.path.isabs(f)})
+
+
+ARCHIVED = re.compile(r"@.*-([0-9a-f]{16})\.journal$|@([0-9a-f]{16})-[0-9a-f]{16}\.journal~$")
+
+
+def vacuum_files(paths, keep):
+    """The files `journalctl --vacuum-size=KEEP` deletes: archived journals only,
+    oldest first, until each folder fits in `keep`. The files in use count towards
+    `keep` but are never deleted. A file older than its name says goes by its own times."""
+    out = []
+    for top in paths:
+        for base, _, files in os.walk(top):
+            old, total = [], 0
+            for f in files:
+                if not f.endswith((".journal", ".journal~")):
+                    continue
+                p = os.path.join(base, f)
+                try:
+                    st = os.lstat(p)
+                except OSError:
+                    continue
+                total += st.st_blocks * 512
+                m = ARCHIVED.search(f)
+                if m:
+                    when = min(int(m.group(1) or m.group(2), 16),
+                               int(min(st.st_mtime, st.st_ctime, st.st_atime) * 1e6))
+                    old.append((when, st.st_blocks * 512, p))
+            for _, b, p in sorted(old):
+                if total <= keep:
+                    break
+                out.append(p)
+                total -= b
+    return out
+
+
+def open_deleted(paths, proc="/proc"):
+    """(bytes, [program names]) of deleted files inside `paths` a program still has
+    open: the disk gets them back only when it closes them."""
+    tops = [os.path.realpath(p) for p in paths]
+    seen, names = {}, set()
+    for fd in glob.iglob(os.path.join(proc, "[0-9]*", "fd", "*")):
+        try:
+            to = os.readlink(fd)
+            if not to.endswith(" (deleted)") or not any(inside(to[:-10], t) for t in tops):
+                continue
+            st = os.stat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            seen[(st.st_dev, st.st_ino)] = st.st_blocks * 512
+            with open(os.path.join(os.path.dirname(os.path.dirname(fd)), "comm"), encoding="utf-8") as f:
+                names.add(f.read().strip())
+        except OSError:
+            pass
+    return sum(seen.values()), sorted(names)
+
+
+def reported_bytes(text):
+    """What a tool says it deleted ("Total reclaimed space: 1.2GB", docker), or None."""
+    m = re.search(r"^Total reclaimed space:\s*([\d.]+)\s*([kKMGT]?)B", text or "", re.M)
+    return int(float(m.group(1)) * 1000 ** " KMGT".index(m.group(2).upper() or " ")) if m else None
+
+
+def on_snapshots(paths):
+    """Whether snapper takes snapshots of a subvolume that holds one of `paths`."""
+    for p in paths:
+        try:
+            if os.stat(p).st_dev in snapshot_devs():
+                return True
+        except OSError:
+            pass
+    return False
 
 
 def shell_text(cmd, clock):
@@ -470,7 +535,10 @@ def root_info(mount="/"):
         except (OSError, subprocess.TimeoutExpired):
             pass
     info["free_pct"] = int(info["free"] * 100 // size) if size else 0
-    info["used_pct"] = 100 - info["free_pct"]
+    # free_pct is rounded down for the alert levels; the exact ones are for display.
+    info["free_pct_exact"] = round(info["free"] * 100 / size, 2) if size else 0
+    info["used_pct_exact"] = round(100 - info["free_pct_exact"], 2)
+    info["used_pct"] = int(info["used_pct_exact"] + 0.5)
     return info
 
 
@@ -501,6 +569,8 @@ def check_source(s):
         return "%s: files_command must be a command" % sid
     if type(s.get("keep_bytes", 0)) is not int or s.get("keep_bytes", 0) < 0:
         return "%s: keep_bytes must be a number of bytes" % sid
+    if type(s.get("journal_keep_bytes", 0)) is not int or s.get("journal_keep_bytes", 0) < 0:
+        return "%s: journal_keep_bytes must be a number of bytes" % sid
     if "children" in s and not has_children(s):
         return "%s: children must be an object" % sid
     if has_children(s) and s["action"] not in ("remove", "trash"):
@@ -580,9 +650,10 @@ def fill(text, path, shell=False):
     return text.replace("{name}", name).replace("{path}", shown).replace("{mtime}", mtime)
 
 
-def plan_entries(sources, clock, rejected):
+def plan_entries(sources, clock, rejected, every_child=False):
     """What to size: [(source, paths, known_bytes, entry_id)]. Plain sources go
-    first so a children source never lists a folder a specific source owns."""
+    first so a children source never lists a folder a specific source owns.
+    every_child (a run): children of any size, as a cache may have shrunk since the scan."""
     claimed, plans = set(), []
     for s in sources:
         if has_children(s) or (s.get("requires") and not shutil.which(s["requires"])):
@@ -617,7 +688,7 @@ def plan_entries(sources, clock, rejected):
             for b, p in lines:
                 rp = os.path.realpath(p)
                 # A folder holding (or held by) another source's path would count it twice.
-                if rp == os.path.realpath(base) or rp in exclude or b < int(ch.get("min_bytes", 0)) \
+                if rp == os.path.realpath(base) or rp in exclude or (b < int(ch.get("min_bytes", 0)) and not every_child) \
                         or any(inside(c, rp) or inside(rp, c) for c in claimed):
                     continue
                 why = personal_reason(p)
@@ -625,8 +696,10 @@ def plan_entries(sources, clock, rejected):
                     rejected.append({"id": s["id"], "path": tilde(p), "reason": why})
                 else:
                     kids.append((b, p))
-        kids = sorted(kids, reverse=True)[:int(ch.get("max", 8))]
-        claimed.update(os.path.realpath(p) for _, p in kids)
+        kids = sorted(kids, reverse=True)
+        if not every_child:
+            kids = kids[:int(ch.get("max", 8))]
+            claimed.update(os.path.realpath(p) for _, p in kids)
         if not kids:
             continue
         if ch.get("group", True):
@@ -648,6 +721,8 @@ def make_entry(plan, clock):
             targets = files_from(s["files_command"], clock)
             if targets is None:         # the folder's own size is only a ceiling
                 targets, upto = paths, True
+        elif s.get("journal_keep_bytes") is not None:
+            targets = vacuum_files(targets, s["journal_keep_bytes"])
         b, held, approx = disk_size(targets, clock)
         if b is None:
             b = known                   # du's figure, before compression
@@ -663,14 +738,17 @@ def make_entry(plan, clock):
         detail = ", ".join(names[:5]) + (" +%d" % (len(names) - 5) if len(names) > 5 else "")
     else:
         detail = fill(s.get("detail", "{path}"), first)
+    note = ""
     if s.get("detail_command"):
-        detail = shell_text(fill(s["detail_command"], first, shell=True), clock) or detail
+        note = shell_text(fill(s["detail_command"], first, shell=True), clock)
+        detail = note or detail
     checked = s.get("checked", s["tier"] == "safe" and s["action"] != "open" and bool(b))
     return {
         "id": eid, "source": s["id"], "label": fill(s["label"], first), "detail": detail,
         "cost": fill(s.get("cost", ""), first), "tier": s["tier"], "action": s["action"],
         "root": bool(s.get("root")), "bytes": b, "approx": approx, "upto": upto,
-        "held": held, "held_by": held_by(paths) if held else "",
+        "held": held, "held_by": held_by(paths) if held else "", "note": note,
+        "snapshotted": on_snapshots([expand(s["data_path"])] if s.get("data_path") else paths),
         "paths": paths, "commands": commands_for(s, paths), "checked": bool(checked),
         "user": s["_user"],
     }
@@ -681,6 +759,36 @@ def build_entries(sources, clock, rejected):
     with cf.ThreadPoolExecutor(max_workers=6) as ex:
         entries = list(ex.map(lambda p: make_entry(p, clock), plans))
     return sorted(entries, key=lambda e: (TIERS.index(e["tier"]), -(e["bytes"] or 0)))
+
+
+# ── what the map leaves out ──────────────────────────────────────────────────
+OUTSIDE = ("/usr", "/opt", "/var/lib", "/var/cache", "/var/log", "/var/tmp", "/etc", "/srv")
+
+
+def same_filesystem(path, mount):
+    """btrfs subvolumes have their own device number but share one block count."""
+    try:
+        a, b = os.statvfs(path), os.statvfs(mount)
+    except OSError:
+        return False
+    return (a.f_blocks, a.f_files, a.f_frsize) == (b.f_blocks, b.f_files, b.f_frsize)
+
+
+def coverage(top, mount, clock):
+    """The folders outside `top` on the same filesystem: {"outside": [{path, bytes,
+    complete}]}, or None when `top` is on another disk. complete = false: parts need
+    admin rights, so the size is a lower bound."""
+    if not same_filesystem(top, mount):
+        return None
+
+    def one(p):
+        lines, complete = du(["-s", p], clock)
+        return {"path": p, "bytes": lines[-1][0], "complete": complete} if lines else None
+
+    paths = [p for p in OUTSIDE if os.path.isdir(p) and not os.path.islink(p) and same_filesystem(p, mount)]
+    with cf.ThreadPoolExecutor(max_workers=3) as ex:
+        found = [r for r in ex.map(one, paths) if r]
+    return {"outside": sorted(found, key=lambda r: -r["bytes"])}
 
 
 # ── size tree ────────────────────────────────────────────────────────────────
@@ -719,7 +827,7 @@ def loose_files(path):
             for de in it:
                 try:
                     if de.is_file(follow_symlinks=False):
-                        out.append((de.stat(follow_symlinks=False).st_size, de.name))
+                        out.append((de.stat(follow_symlinks=False).st_blocks * 512, de.name))
                 except OSError:
                     pass
     except OSError:
@@ -787,12 +895,21 @@ BALANCE = {"id": "@balance", "root": True, "commands": ["btrfs balance start -du
 CMD_TIMEOUT = 1800          # one cleanup command (a balance can take minutes)
 
 
+def already_gone(cmd):
+    """Whether a remove / trash command names a folder that no longer exists."""
+    try:
+        path = shlex.split(cmd)[-1]
+    except (ValueError, IndexError, AttributeError):
+        return False
+    return os.path.isabs(path) and not os.path.lexists(path)
+
+
 def run_jobs(sources, wanted, clock, rejected):
     """The panel's confirmed list [{id, commands}] -> ([(id, root, commands)], [(id, why)]).
     Each entry is planned again from the sources (same guard as the scan) and
     only commands the fresh plan still produces run: a hand-made or stale
-    request runs nothing."""
-    plans = {p[3]: p for p in plan_entries(sources, clock, rejected)}
+    request runs nothing. A cache folder that is already gone is skipped."""
+    plans = {p[3]: p for p in plan_entries(sources, clock, rejected, every_child=True)}
     jobs, refused = [], []
     for w in wanted:
         eid, asked = w.get("id"), w.get("commands") or []
@@ -801,6 +918,8 @@ def run_jobs(sources, wanted, clock, rejected):
         elif eid in plans:
             s, paths = plans[eid][0], plans[eid][1]
             fresh, root = commands_for(s, paths), bool(s.get("root"))
+            if has_children(s):
+                asked = [c for c in asked if c in fresh or not already_gone(c)]
         else:
             refused.append((eid, "not found any more; rescan"))
             continue
@@ -809,6 +928,20 @@ def run_jobs(sources, wanted, clock, rejected):
             continue
         jobs.append((eid, root, list(asked)))
     return jobs, refused
+
+
+def size_jobs(sources, jobs, clock):
+    """{id: entry} of the jobs, sized just before they run. A cache group is sized
+    on the folders the user confirmed, not on every child there is."""
+    asked = {eid: cmds for eid, _, cmds in jobs}
+    plans = []
+    for s, paths, known, eid in plan_entries(sources, clock, [], every_child=True):
+        if eid in asked:
+            if has_children(s):
+                paths, known = [p for p in paths if commands_for(s, [p])[0] in asked[eid]], None
+            plans.append((s, paths, known, eid))
+    with cf.ThreadPoolExecutor(max_workers=6) as ex:
+        return {e["id"]: e for e in ex.map(lambda p: make_entry(p, clock), plans)}
 
 
 def _emit(**ev):
@@ -823,50 +956,96 @@ def settle(mount):
         pass
 
 
-def run_cleanup(jobs, pkexec):
+def avail(mount):
+    """Bytes free on `mount` once deleted data is given back."""
+    settle(mount)
+    try:
+        st = os.statvfs(mount)
+        return st.f_bavail * st.f_frsize
+    except OSError:
+        return None
+
+
+def outcome(entry, freed, said=None, in_use=(0, [])):
+    """What a finished row reports: `freed` is measured on the filesystem around the
+    command (other programs writing meanwhile lower it), `expected` is what the files
+    came to just before. `held` stays in use by `held_by` (snapshots, other files)."""
+    entry = entry or {}
+    expected = said if said is not None else entry.get("bytes")
+    held, by = entry.get("held") or 0, entry.get("held_by") or ""
+    if entry.get("action") == "trash":
+        expected, held, by = 0, 0, ""            # moved, not deleted
+    if said is not None and entry.get("snapshotted") and freed is not None and freed < said:
+        held, by = said - freed, "snapshots"
+    return {"freed": freed, "expected": expected, "upto": bool(entry.get("upto")), "held": held,
+            "held_by": by, "in_use": in_use[0], "in_use_by": in_use[1]}
+
+
+def gain(before, after):
+    return None if before is None or after is None else max(0, after - before)
+
+
+def run_cleanup(jobs, pkexec, mount="/", sized=None):
     """Admin jobs first, all in one `pkexec sh -c` (one password prompt, asked
-    straight away), then the user's own. Prints one JSON line per event."""
-    failed = 0
+    straight away), then the user's own. Prints one JSON line per event, with the
+    space each job gave back. Returns (failed, freed)."""
+    failed, total, sized = 0, 0, sized or {}
     root_jobs = [j for j in jobs if j[1]]
     if root_jobs:
-        script = ["set +e"]
+        at = shlex.quote(mount)
+        # btrfs frees a deleted snapshot in the background: wait for it, then read.
+        read = ("timeout 300 btrfs subvolume sync %s >/dev/null 2>&1; sync -f %s 2>/dev/null; "
+                "echo \"@@free %%s $(stat -f -c '%%%%a %%%%S' %s)\"" % (at, at, at))
+        script = ["set +e", read % "start"]
         for i, (eid, _, cmds) in enumerate(root_jobs):
             script.append("rc=0")
             script += ["( %s ) </dev/null >&2 || rc=$?" % c for c in cmds]
-            script.append("echo \"@@rc %d $rc\"" % i)
+            script += ["echo \"@@rc %d $rc\"" % i, read % i]
         for eid, _, _ in root_jobs:
             _emit(event="start", id=eid)
         try:
             p = subprocess.run(pkexec + ["sh", "-c", "\n".join(script)], capture_output=True,
-                               text=True, timeout=CMD_TIMEOUT * len(root_jobs))
+                               text=True, errors="replace", timeout=CMD_TIMEOUT * len(root_jobs))
             out, err, code = p.stdout, p.stderr, p.returncode
         except (OSError, subprocess.TimeoutExpired) as e:
             out, err, code = "", str(e), -1
         rcs = {int(m.group(1)): int(m.group(2)) for m in re.finditer(r"^@@rc (\d+) (\d+)$", out, re.M)}
+        free = {m.group(1): int(m.group(2)) * int(m.group(3))
+                for m in re.finditer(r"^@@free (\w+) (\d+) (\d+)$", out, re.M)}
         last = (err.strip().splitlines() or [""])[-1][:200]
         for i, (eid, _, _) in enumerate(root_jobs):
             failed += rcs.get(i, 1) != 0
             if i in rcs:
-                _emit(event="done", id=eid, ok=rcs[i] == 0, error="" if rcs[i] == 0 else last or "exit %d" % rcs[i])
+                freed = gain(free.get(str(i - 1) if i else "start"), free.get(str(i)))
+                total += freed or 0
+                _emit(event="done", id=eid, ok=rcs[i] == 0, error="" if rcs[i] == 0 else last or "exit %d" % rcs[i],
+                      **outcome(sized.get(eid), freed))
             else:                       # 126/127: the prompt was dismissed or not authorized
                 _emit(event="done", id=eid, ok=False,
                       error=("no password prompt: no polkit agent running" if "authentication agent" in err
                              else "password prompt cancelled" if code in (126, 127) else last or "did not run"))
+    was = avail(mount)
     for eid, _, cmds in [j for j in jobs if not j[1]]:
         _emit(event="start", id=eid)
-        ok, last = True, ""
+        ok, last, said = True, "", None
         for c in cmds:
             try:
                 p = subprocess.run(["sh", "-c", c], stdin=subprocess.DEVNULL, capture_output=True,
-                                   text=True, timeout=CMD_TIMEOUT)
+                                   text=True, errors="replace", timeout=CMD_TIMEOUT)
+                n = reported_bytes(p.stdout)
+                said = n if said is None else said + (n or 0)
                 if p.returncode:
                     ok, last = False, ((p.stderr.strip().splitlines() or [""])[-1][:200]
                                        or "exit %d" % p.returncode)
             except (OSError, subprocess.TimeoutExpired) as e:
                 ok, last = False, str(e)[:200]
         failed += not ok
-        _emit(event="done", id=eid, ok=ok, error=last)
-    return failed
+        now, entry = avail(mount), sized.get(eid) or {}
+        freed, was = gain(was, now), now
+        total += freed or 0
+        in_use = open_deleted(entry["paths"]) if entry.get("paths") and entry["action"] != "trash" else (0, [])
+        _emit(event="done", id=eid, ok=ok, error=last, **outcome(entry, freed, said, in_use))
+    return failed, total
 
 
 # ── main ─────────────────────────────────────────────────────────────────────
@@ -907,12 +1086,16 @@ def main(argv=None):
         out["error"] = "no such folder: %s" % a.tree
         print(json.dumps(out))
         return 1
-    with cf.ThreadPoolExecutor(max_workers=1) as ex:
+    with cf.ThreadPoolExecutor(max_workers=2) as ex:
         walk = ex.submit(du, ["--max-depth=%d" % depth, top], clock)
+        # Its own clock: a slow system folder does not make the scan partial.
+        rest = None if a.tree else ex.submit(coverage, top, a.mount, Clock(a.timeout))
         if not a.tree:
             out["entries"] = build_entries(sources, clock, rejected)
             out["rejected"] = rejected
         lines, complete = walk.result()
+        if rest:
+            out["coverage"] = rest.result()
     out["tree"] = build_tree(top, depth, lines, complete, tier_rows(sources))
     out["errors"] = errors
     out["partial"] = clock.partial
@@ -932,15 +1115,17 @@ def main_run(a):
     user = [] if a.no_user_sources else [
         os.path.join(os.environ["XDG_CONFIG_HOME"], "archeotech", "storage-sources.json")]
     sources = load_sources([SHIPPED] + user + a.sources, errors)
+    settle(a.mount)                     # space deleted earlier is not this run's
     before = root_info(a.mount)
     jobs, refused = run_jobs(sources, wanted, Clock(60), rejected)
+    sized = size_jobs(sources, jobs, Clock(20))
     for eid, why in refused:
         _emit(event="done", id=eid, ok=False, error=why)
     pkexec = shlex.split(os.environ.get("STORAGE_SCAN_PKEXEC", "pkexec"))
-    failed = run_cleanup(jobs, pkexec) + len(refused)
+    failed, freed = run_cleanup(jobs, pkexec, a.mount, sized)
+    failed += len(refused)
     settle(a.mount)
     after = root_info(a.mount)
-    freed = max(0, (after or {}).get("free", 0) - (before or {}).get("free", 0))
     _emit(event="result", ok=failed == 0, before=before, after=after, freed=freed, failed=failed)
     return 0
 

@@ -32,9 +32,10 @@ ColumnLayout {
     readonly property var store: SysSvc.Storage
     readonly property var _result: store.lastResult
     readonly property var _cmdRows: plan.filter(e => (e.commands || []).length)
-    readonly property real _bytes: Logic.sumBytes(_cmdRows)
-    readonly property bool _approx: _cmdRows.some(e => e.approx || e.upto)
-    readonly property bool _upto: _cmdRows.some(e => e.upto)
+    readonly property real _bytes: Logic.sumBytes(_freeRows)
+    readonly property var _freeRows: Logic.freeing(_cmdRows)      // a move to the Trash frees nothing yet
+    readonly property bool _approx: _freeRows.some(e => e.approx || e.upto)
+    readonly property bool _upto: _freeRows.some(e => e.upto)
     readonly property int _rootCount: _cmdRows.filter(e => e.root).length
     readonly property bool _trashed: plan.some(e => e.action === "trash")
     readonly property bool _emptiesTrash: plan.some(e => e.id === "trash")
@@ -126,6 +127,7 @@ ColumnLayout {
                         required property var modelData
                         required property int index
                         readonly property string st: view.mode === "confirm" ? "" : (view.store.runStatus[modelData.id] || "")
+                        readonly property var out: view.mode === "confirm" ? null : (view.store.runOutcomes[modelData.id] || null)
                         readonly property string err: view.store.runErrors[modelData.id] || ""
                         width: rowCol.width
                         Prim.Divider { width: line.width; thin: true; visible: line.index > 0 }
@@ -198,6 +200,17 @@ ColumnLayout {
                                     }
                                 }
                                 Text {
+                                    visible: text.length > 0
+                                    width: cmdCol.width
+                                    text: view.mode === "confirm" ? "" : Logic.outcomeText(line.out, line.modelData.action)
+                                    color: Commons.Appearance.colors.subtext0
+                                    font.family: Commons.Appearance.font.family
+                                    font.pixelSize: Commons.Appearance.font.sizeSm
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 3
+                                    elide: Text.ElideRight
+                                }
+                                Text {
                                     visible: line.err.length > 0
                                     width: cmdCol.width
                                     text: line.err
@@ -231,7 +244,9 @@ ColumnLayout {
                                 anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                 width: Commons.Appearance.font.sizeLg * 5
                                 horizontalAlignment: Text.AlignRight
-                                text: typeof line.modelData.bytes === "number"
+                                // Before the run: the estimate. Once done: what was measured.
+                                text: line.out ? (typeof line.out.freed === "number" ? Logic.formatBytes(line.out.freed) : "—")
+                                    : typeof line.modelData.bytes === "number"
                                       ? (line.modelData.upto ? "≤ " : line.modelData.approx ? "~ " : "") + Logic.formatBytes(line.modelData.bytes) : "—"
                                 color: Commons.Appearance.colors.textPrimary
                                 font.family: Commons.Appearance.font.mono
@@ -247,7 +262,7 @@ ColumnLayout {
     // ── The note (confirm) / follow-ups (result) ───────────────────────────
     Rectangle {
         Layout.fillWidth: true
-        visible: view.mode === "confirm" || view._offerBalance || (view._result && view._result.error)
+        visible: noteText.text.length > 0
         implicitHeight: noteText.implicitHeight + Commons.Appearance.spacing.s3 * 2
         radius: Commons.Appearance.radius.md
         color: Commons.Appearance.colors.surface0Alpha
@@ -257,8 +272,10 @@ ColumnLayout {
             id: noteGlyph
             x: Commons.Appearance.spacing.s4
             y: Commons.Appearance.spacing.s3
-            text: view.mode === "confirm" && !view.notice && !view._emptiesTrash ? G.terminal : G.alert
-            color: view.mode === "confirm" && !view.notice && !view._emptiesTrash ? Commons.Appearance.colors.subtext1
+            readonly property bool plain: view.mode === "confirm" ? !view.notice && !view._emptiesTrash
+                                                                  : !view._offerBalance && !(view._result && view._result.error)
+            text: plain ? G.terminal : G.alert
+            color: plain ? Commons.Appearance.colors.subtext1
                                                                                    : Commons.Appearance.colors.warning
             font.family: Commons.Appearance.font.mono
             font.pixelSize: Commons.Appearance.font.sizeXl
@@ -279,9 +296,11 @@ ColumnLayout {
                       + (view._emptiesTrash ? "Emptying the Trash deletes the files in it for good. " : "")
                       + "Caches are removed, not trashed. Nothing in Documents, Projects or Pictures is touched."
                       + (view._trashed ? " Review items you ticked go to the Trash, which frees space only once emptied." : "")
-                : view._result && view._result.error ? view._result.error
-                : "btrfs has no unallocated space left. A balance packs the half-empty data chunks the cleanup "
-                  + "left behind, so metadata can grow again. It takes a few minutes and asks for your password."
+                : view.mode === "running" || !view._result ? ""
+                : view._result.error ? view._result.error
+                : Logic.percentNote(view._result)
+                  + (view._offerBalance ? " btrfs has no unallocated space left. A balance packs the half-empty data chunks the cleanup "
+                  + "left behind, so metadata can grow again. It takes a few minutes and asks for your password." : "")
         }
     }
 

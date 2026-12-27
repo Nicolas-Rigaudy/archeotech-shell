@@ -29,7 +29,7 @@ BarPill {
     function _popupSecondary() {
         var s = SysSvc.Storage
         if (s.metadataTight) return "󰀦  btrfs metadata almost full"
-        return s.usedPct + "% used"
+        return Logic.pctText(s.usedPctExact) + " used"
     }
 
     Connections {

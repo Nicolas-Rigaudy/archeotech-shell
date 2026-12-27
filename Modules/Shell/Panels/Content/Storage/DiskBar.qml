@@ -34,7 +34,7 @@ ColumnLayout {
             font.pixelSize: Commons.Appearance.font.sizeMd
         }
         Text {
-            text: "<b>" + Logic.formatBytes(bar.store.free) + "</b> free  ·  " + bar.store.freePct + " %"
+            text: "<b>" + Logic.formatBytes(bar.store.free) + "</b> free  ·  " + Logic.pctText(bar.store.freePctExact)
             textFormat: Text.StyledText
             color: bar._levelColor
             font.family: Commons.Appearance.font.family

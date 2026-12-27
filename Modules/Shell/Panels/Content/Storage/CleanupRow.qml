@@ -76,7 +76,7 @@ Item {
         Text {
             id: costText
             Layout.fillWidth: true
-            text: [row.entry.cost || row.entry.detail || "", Logic.heldText(row.entry)].filter(t => t).join("  ·  ")
+            text: Logic.rowNote(row.entry)
             color: Commons.Appearance.colors.overlay2
             font.family: Commons.Appearance.font.family
             font.pixelSize: Commons.Appearance.font.sizeSm

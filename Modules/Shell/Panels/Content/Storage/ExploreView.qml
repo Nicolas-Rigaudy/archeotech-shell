@@ -225,6 +225,18 @@ ColumnLayout {
         }
     }
 
+    // At the top: how the map's total relates to the space used on the disk.
+    Text {
+        Layout.fillWidth: true
+        visible: text.length > 0
+        text: view.node && view.tree && view.node.path === view.tree.path
+              ? Logic.coverageText(view.store.coverage, view.tree.bytes, view.store.used) : ""
+        color: Commons.Appearance.colors.overlay2
+        font.family: Commons.Appearance.font.family
+        font.pixelSize: Commons.Appearance.font.sizeSm
+        wrapMode: Text.WordWrap
+    }
+
     // ── The map ────────────────────────────────────────────────────────────
     Rectangle {
         Layout.fillWidth: true

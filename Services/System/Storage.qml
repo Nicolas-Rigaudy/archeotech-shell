@@ -26,6 +26,8 @@ QtObject {
     readonly property real free:         rootInfo ? rootInfo.free : 0
     readonly property int  freePct:      rootInfo ? rootInfo.free_pct : 0
     readonly property int  usedPct:      rootInfo ? rootInfo.used_pct : 0
+    readonly property real usedPctExact: rootInfo && rootInfo.used_pct_exact != null ? rootInfo.used_pct_exact : usedPct
+    readonly property real freePctExact: rootInfo && rootInfo.free_pct_exact != null ? rootInfo.free_pct_exact : freePct
     readonly property string fstype:     rootInfo ? rootInfo.fstype || "" : ""
     // btrfs only (-1 elsewhere): metadata free and device space not yet allocated.
     readonly property real metadataFree: rootInfo && rootInfo.btrfs_metadata_free != null ? rootInfo.btrfs_metadata_free : -1
@@ -41,6 +43,7 @@ QtObject {
     property var    entries: []           // cleanup rows, safe first (see docs/STORAGE.md)
     property var    rejected: []          // sources refused by the personal-folder guard
     property var    tree: null            // { name, path, bytes, kind, tier?, children? }
+    property var    coverage: null        // { outside: [{path, bytes, complete}] }: / beyond the home folder
     property var    sourceErrors: []      // bad source files / definitions
     property real   scannedAt: 0          // ms since epoch; 0 = never scanned
     property bool   partial: false        // the helper hit its timeout; sizes are lower bounds
@@ -58,6 +61,7 @@ QtObject {
     readonly property bool running: _run.running
     property var  runStatus: ({})         // id -> "queued" | "running" | "done" | "failed"
     property var  runErrors: ({})         // id -> error text of a failed entry
+    property var  runOutcomes: ({})       // id -> the helper's "done" line: measured freed, expected, held, in_use
     property var  lastResult: null        // helper's result line: { ok, freed, failed, before, after }
     property var  runPlan: []             // the rows of the last run(), as the panel shows them
     property bool resultUnseen: false     // a run finished and no panel has shown its result yet
@@ -86,6 +90,7 @@ QtObject {
         for (var i = 0; i < list.length; i++) st[list[i].id] = "queued"
         root.runStatus = st
         root.runErrors = ({})
+        root.runOutcomes = ({})
         root.lastResult = null
         _run.command = ["python3", root._tool, "--run", JSON.stringify({ entries: list })]
         _run.running = true
@@ -141,6 +146,7 @@ QtObject {
                 root.entries = d.entries || []
                 root.rejected = d.rejected || []
                 root.tree = d.tree || null
+                root.coverage = d.coverage || null
                 root.sourceErrors = d.errors || []
                 root.partial = d.partial === true
                 root.scannedAt = Date.now()
@@ -164,7 +170,10 @@ QtObject {
                 var ev = Logic.parseEvent(line)
                 if (!ev) return
                 if (ev.event === "start") root._setStatus(ev.id, "running")
-                else if (ev.event === "done") root._setStatus(ev.id, ev.ok ? "done" : "failed", ev.error || "")
+                else if (ev.event === "done") {
+                    var o = Object.assign({}, root.runOutcomes); o[ev.id] = ev; root.runOutcomes = o
+                    root._setStatus(ev.id, ev.ok ? "done" : "failed", ev.error || (ev.ok ? "" : "failed"))
+                }
                 else if (ev.event === "result") {
                     root.lastResult = ev
                     if (ev.after) root.rootInfo = ev.after

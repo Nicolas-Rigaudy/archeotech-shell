@@ -64,7 +64,8 @@ TestCase {
         r = S.selection(entries, { docker: true, dl: true, old: true })
         compare(r.count, 2, "open-only rows never run")
         compare(r.unknown, 1)
-        compare(r.bytes, 2 * gib)
+        compare(r.bytes, 0, "a move to the Trash frees nothing yet")
+        compare(r.trashed, 2 * gib)
         verify(!r.approx)
         verify(!r.upto)
         compare(S.selection(entries, {}).count, 0)
@@ -238,5 +239,47 @@ TestCase {
         compare(S.inside(es, "/h").map(e => e.id), ["a", "b", "c"])
         compare(S.inside(es, "/h/.cache").length, 0)
         compare(S.inside(null, "/h").length, 0)
+    }
+
+    function test_a_move_to_the_trash_is_not_freed() {
+        var r = S.selection(entries, { uv: true, old: true })
+        compare(r.bytes, 30 * gib)
+        compare(r.trashed, 2 * gib)
+        compare(S.freeing(entries).map(function (e) { return e.id }).join(), "uv,pac,docker")
+        compare(S.outcomeText({ ok: true, freed: 0, expected: 0 }, "trash"),
+                "Moved to the Trash: the space comes back once it is emptied")
+    }
+
+    function test_outcome_text() {
+        compare(S.outcomeText(null, "remove"), "")
+        compare(S.outcomeText({ ok: false, freed: 0, held: gib }, "remove"), "", "the error is shown instead")
+        compare(S.outcomeText({ ok: true, freed: gib, expected: gib, held: 0 }, "remove"), "")
+        verify(S.outcomeText({ ok: true, freed: 0, expected: gib, held: gib, held_by: "snapshots" }, "command")
+               .indexOf("1.0 G is still held by snapshots") === 0)
+        compare(S.outcomeText({ ok: true, freed: 0, expected: gib, held: 0, in_use: gib, in_use_by: ["zen"] }, "remove"),
+                "1.0 G comes back when zen closes")
+        compare(S.outcomeText({ ok: true, freed: 0, expected: null, held: 0 }, "command"), "Nothing to remove")
+        verify(S.outcomeText({ ok: true, freed: 0, expected: gib, held: 0 }, "command").indexOf("Expected 1.0 G") === 0)
+        compare(S.outcomeText({ ok: true, freed: 0, expected: gib, held: 0, upto: true }, "command"), "")
+    }
+
+    function test_percent_note() {
+        var t = S.percentNote({ before: { used_pct: 91, used_pct_exact: 91.35 },
+                                after: { used_pct: 91, used_pct_exact: 91.15, size: 216 * gib } })
+        verify(t.indexOf("it still reads 91 %") > 0, t)
+        verify(t.indexOf("2.2 G") > 0, t)
+        verify(S.percentNote({ before: { used_pct: 92, used_pct_exact: 92 }, after: { used_pct: 90, used_pct_exact: 90, size: gib } })
+               .indexOf("still reads") < 0)
+        compare(S.percentNote(null), "")
+        compare(S.pctText(8.85), (8.85).toFixed(1) + " %")
+        compare(S.pctText(undefined), "")
+    }
+
+    function test_row_note_and_coverage() {
+        compare(S.rowNote({ note: "3 snapshots", cost: "Fewer points" }), "3 snapshots  ·  Fewer points")
+        verify(S.rowNote({ detail: "d", snapshotted: true, held: 0 }).indexOf("recent snapshots may hold") > 0)
+        compare(S.coverageText(null, gib, gib), "")
+        verify(S.coverageText({ outside: [{ bytes: 20 * gib }] }, 100 * gib, 180 * gib).indexOf("the other 60.0 G") > 0)
+        verify(S.coverageText({ outside: [{ bytes: 90 * gib }] }, 100 * gib, 180 * gib).indexOf("before btrfs compression") > 0)
     }
 }
