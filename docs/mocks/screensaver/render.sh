@@ -9,10 +9,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 OUT="${1:?out-dir}"; MODE="${2:?dark|light}"; MOCK="${3:?mock}"; shift 3
 THEME=archeotech-mocha; [ "$MODE" = light ] && THEME=archeotech-latte
+SIZE="${SIZE:-1920x1200}"
 ENTRY="$ROOT/.mock-entry-$$.qml"
 trap 'rm -f "$ENTRY"' EXIT
 printf 'import Quickshell\nimport "docs/mocks/screensaver" as M\nShellRoot { M.Stage { mock: "%s" } }\n' "$MOCK" > "$ENTRY"
 "$ROOT/scripts/shot.sh" --qml "$ENTRY" --renderer gles2 -w 5 --theme "$THEME" --pack base --flat 0 \
   --wallpaper "$ROOT/wallpapers/pexels-eberhardgross-1287145.jpg" \
-  --mango-line 'monitor_rule=name:HEADLESS-1,width:1920,height:1200,refresh:60,x:0,y:0,scale:1,rr:0' \
+  --mango-line "monitor_rule=name:HEADLESS-1,width:${SIZE%x*},height:${SIZE#*x},refresh:60,x:0,y:0,scale:1,rr:0" \
   --mango-line blur_layer=1 --mango-line blur_optimized=0 "$@" "$OUT/$MOCK-$MODE.png"
